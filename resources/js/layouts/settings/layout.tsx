@@ -98,8 +98,10 @@ export default function SettingsLayout({
                                     asChild
                                     data-active={isActive}
                                     className={cn(
-                                        'w-full justify-start hover:bg-[var(--nav-hover-bg)] hover:text-[var(--nav-fg)] active:bg-[var(--nav-hover-bg)]',
-                                        isActive && 'bg-[var(--nav-active-bg)] font-medium text-[var(--nav-fg)]',
+                                        'relative w-full justify-start transition-colors duration-150',
+                                        isActive
+                                            ? 'bg-[var(--nav-active-bg)] font-semibold text-[var(--nav-active-fg)] before:absolute before:top-1.5 before:bottom-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-[var(--nav-active-bar)] before:content-[""] hover:bg-[var(--nav-active-bg)] hover:text-[var(--nav-active-fg)]'
+                                            : 'text-[var(--nav-fg-idle)] hover:bg-[var(--nav-hover-bg)] hover:text-[var(--nav-hover-fg)]',
                                     )}
                                 >
                                     <Link href={item.url} aria-current={isActive ? 'page' : undefined}>

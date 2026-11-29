@@ -149,15 +149,31 @@
     --sidebar-accent-foreground: hsl(0, 0%, 30%);
     --sidebar-border: hsl(0, 0%, 91%);
     --sidebar-ring: hsl(217.2, 91.2%, 59.8%);
-    --nav-hover-bg: color-mix(in oklab, #005fb6 10%, transparent);
-    --nav-active-bg: color-mix(in oklab, #005fb6 12%, transparent);
-    --nav-fg: #005fb6;
+    /* inactive */
+    --nav-fg-idle: oklch(0.45 0.01 260);
+
+    /* hover */
+    --nav-hover-bg: oklch(0.96 0.005 260);
+    --nav-hover-fg: oklch(0.2 0.02 260);
+
+    /* active */
+    --nav-active-bg: color-mix(in oklab, #005fb6 12%, white);
+    --nav-active-fg: #004a91;
+    --nav-active-bar: #005fb6;
 }
 
 .dark {
-    --nav-hover-bg: color-mix(in oklab, #4da3ff 12%, transparent);
-    --nav-active-bg: color-mix(in oklab, #4da3ff 18%, transparent);
-    --nav-fg: #4da3ff;
+    /* inactive */
+    --nav-fg-idle: oklch(0.72 0.01 260);
+
+    /* hover */
+    --nav-hover-bg: oklch(1 0 0 / 7%);
+    --nav-hover-fg: oklch(0.98 0 0);
+
+    /* active */
+    --nav-active-bg: color-mix(in oklab, #4da3ff 16%, transparent);
+    --nav-active-fg: #7dbdff;
+    --nav-active-bar: #4da3ff;
     --rating-star: #facc15;
     --footer-bg: hsl(224, 18%, 10%);
     --footer-foreground: hsl(210, 20%, 95%);
