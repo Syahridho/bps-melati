@@ -393,15 +393,15 @@ const SidebarMenuItem = React.forwardRef<HTMLLIElement, React.ComponentProps<'li
     <li ref={ref} data-sidebar="menu-item" className={cn('group/menu-item relative', className)} {...props} />
 ));
 SidebarMenuItem.displayName = 'SidebarMenuItem';
-
 const sidebarMenuButtonVariants = cva(
-    'peer/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-hidden ring-sidebar-ring transition-[width,height,padding] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 group-has-data-[sidebar=menu-action]/menu-item:pr-8 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground data-[state=open]:hover:bg-sidebar-accent data-[state=open]:hover:text-sidebar-accent-foreground group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0',
+    'peer/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-hidden ring-sidebar-ring transition-[width,height,padding] focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 group-has-data-[sidebar=menu-action]/menu-item:pr-8 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:font-medium group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0',
     {
         variants: {
             variant: {
-                default: 'hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+                default:
+                    'hover:bg-[var(--nav-hover-bg)] hover:text-[var(--nav-fg)] active:bg-[var(--nav-hover-bg)] active:text-[var(--nav-fg)] data-[state=open]:hover:bg-[var(--nav-hover-bg)] data-[state=open]:hover:text-[var(--nav-fg)] data-[active=true]:bg-[var(--nav-active-bg)] data-[active=true]:text-[var(--nav-fg)]',
                 outline:
-                    'bg-background shadow-[0_0_0_1px_hsl(var(--sidebar-border))] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground hover:shadow-[0_0_0_1px_hsl(var(--sidebar-accent))]',
+                    'bg-background shadow-[0_0_0_1px_hsl(var(--sidebar-border))] hover:bg-[var(--nav-hover-bg)] hover:text-[var(--nav-fg)] hover:shadow-[0_0_0_1px_hsl(var(--sidebar-accent))]',
             },
             size: {
                 default: 'h-8 text-sm',
@@ -562,21 +562,22 @@ const SidebarMenuSubButton = React.forwardRef<
     const Comp = asChild ? Slot : 'a';
 
     return (
-        <Comp
-            ref={ref}
-            data-sidebar="menu-sub-button"
-            data-size={size}
-            data-active={isActive}
-            className={cn(
-                'flex h-7 min-w-0 -translate-x-px items-center gap-2 overflow-hidden rounded-md px-2 text-sidebar-foreground outline-hidden ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-sidebar-accent-foreground',
-                'data-[active=true]:bg-sidebar-accent data-[active=true]:text-sidebar-accent-foreground',
-                size === 'sm' && 'text-xs',
-                size === 'md' && 'text-sm',
-                'group-data-[collapsible=icon]:hidden',
-                className,
-            )}
-            {...props}
-        />
+      <Comp
+    ref={ref}
+    data-sidebar="menu-sub-button"
+    data-size={size}
+    data-active={isActive}
+    className={cn(
+    'flex h-7 min-w-0 -translate-x-px items-center gap-2 overflow-hidden rounded-md px-2 text-sidebar-foreground outline-hidden ring-sidebar-ring focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-current',
+    'hover:bg-[var(--nav-hover-bg)] hover:text-[var(--nav-fg)] active:bg-[var(--nav-hover-bg)] active:text-[var(--nav-fg)]',
+    'data-[active=true]:bg-[var(--nav-active-bg)] data-[active=true]:font-medium data-[active=true]:text-[var(--nav-fg)]',
+    size === 'sm' && 'text-xs',
+    size === 'md' && 'text-sm',
+    'group-data-[collapsible=icon]:hidden',
+    className,
+)}
+    {...props}
+/>
     );
 });
 SidebarMenuSubButton.displayName = 'SidebarMenuSubButton';

@@ -87,19 +87,27 @@ export default function SettingsLayout({
             <div className="flex flex-col space-y-8 lg:flex-row lg:space-y-0 lg:space-x-12">
                 <aside className="w-full max-w-xl lg:w-48">
                     <nav className="flex flex-col space-y-1 space-x-0">
-                        {sidebarNavItems.map((item) => (
-                            <Button
-                                key={item.url}
-                                size="sm"
-                                variant="ghost"
-                                asChild
-                                className={cn('w-full justify-start', {
-                                    'bg-muted font-medium': currentPath === item.url,
-                                })}
-                            >
-                                <Link href={item.url}>{item.title}</Link>
-                            </Button>
-                        ))}
+                        {sidebarNavItems.map((item) => {
+                            const isActive = currentPath === item.url;
+
+                            return (
+                                <Button
+                                    key={item.url}
+                                    size="sm"
+                                    variant="ghost"
+                                    asChild
+                                    data-active={isActive}
+                                    className={cn(
+                                        'w-full justify-start hover:bg-[var(--nav-hover-bg)] hover:text-[var(--nav-fg)] active:bg-[var(--nav-hover-bg)]',
+                                        isActive && 'bg-[var(--nav-active-bg)] font-medium text-[var(--nav-fg)]',
+                                    )}
+                                >
+                                    <Link href={item.url} aria-current={isActive ? 'page' : undefined}>
+                                        {item.title}
+                                    </Link>
+                                </Button>
+                            );
+                        })}
                     </nav>
                 </aside>
 

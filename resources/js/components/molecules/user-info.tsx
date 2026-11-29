@@ -1,4 +1,4 @@
-import { UserAvatar } from '@/components/user-avatar';
+import { UserAvatar } from '@/components/molecules/user-avatar';
 import { type User } from '@/types';
 
 export function UserInfo({ user, showEmail = false }: { user: User; showEmail?: boolean }) {

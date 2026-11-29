@@ -1,6 +1,6 @@
+import { UserAvatar } from '@/components/molecules/user-avatar';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { UserAvatar } from '@/components/user-avatar';
 import { useState } from 'react';
 import { AvatarUploadModal } from './avatar-upload-modal';
 

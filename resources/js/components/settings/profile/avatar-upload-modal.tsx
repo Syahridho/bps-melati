@@ -1,6 +1,6 @@
+import { UserAvatar } from '@/components/molecules/user-avatar';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { UserAvatar } from '@/components/user-avatar';
 import { useAvatarUpload } from '@/hooks/use-avatar-upload';
 import { cn } from '@/lib/utils';
 import { LoaderCircle, Upload } from 'lucide-react';
