@@ -9,7 +9,9 @@ use App\Http\Controllers\Settings\AuditFlagController;
 use App\Http\Controllers\Settings\AuditLogController;
 use App\Http\Controllers\Settings\ChannelController;
 use App\Http\Controllers\Settings\CommentClassifierController;
-use App\Http\Controllers\Settings\PasswordController;
+use App\Http\Controllers\Settings\ProfileAvatarController;
+use App\Http\Controllers\Settings\ProfileController;
+use App\Http\Controllers\Settings\ProfilePasswordController;
 use App\Http\Controllers\Settings\RedistributeUnassignedReportsController;
 use App\Http\Controllers\Settings\ReviewController;
 use App\Http\Controllers\Settings\SensorController;
@@ -19,13 +21,16 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware('auth')->group(function () {
     Route::get('settings', function (Request $request) {
-        return redirect()->to($request->user()->isAdmin() ? '/settings/assignment' : '/settings/password');
+        return redirect()->to($request->user()->isAdmin() ? '/settings/assignment' : '/settings/profile');
     });
 
-    Route::get('settings/password', [PasswordController::class, 'edit'])->name('password.edit');
-    Route::put('settings/password', [PasswordController::class, 'update'])->name('password.update');
-
-    Route::get('settings/appearance', [SettingController::class, 'indexAppearce'])->name('appearance');
+    Route::get('settings/profile', [ProfileController::class, 'show'])->name('settings.profile');
+    Route::put('settings/profile/password', [ProfilePasswordController::class, 'update'])->name('settings.profile.password.update');
+    Route::post('settings/profile/avatar', [ProfileAvatarController::class, 'store'])
+        ->middleware('throttle:10,1')
+        ->name('settings.profile.avatar.store');
+    Route::delete('settings/profile/avatar', [ProfileAvatarController::class, 'destroy'])
+        ->name('settings.profile.avatar.destroy');
 });
 
 Route::middleware(['auth', 'role:admin,operator'])->group(function () {

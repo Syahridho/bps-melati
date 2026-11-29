@@ -33,7 +33,7 @@ class IncomingReportsController extends Controller
         $filter = new LaporanFilter($request, 'semua', 10);
 
         // Whitelist filter
-        $allowedFilters = ['semua', 'belum_dibaca', 'pengaduan', 'aspirasi', 'permintaan', 'permintaan_informasi', 'respon_awal', 'respon_substantif', 'berkadar_pengawasan', 'ditandai', 'tanpa_pic'];
+        $allowedFilters = ['semua', 'belum_dibaca', 'pengaduan', 'aspirasi', 'permintaan', 'permintaan_informasi', 'respon_awal', 'respon_substantif', 'berkadar_pengawasan', 'ditandai', 'tanpa_pic', 'tanpa_pic_kosong'];
         if (! in_array($filter->tab, $allowedFilters, true)) {
             $filter->tab = 'semua';
         }
@@ -90,10 +90,12 @@ class IncomingReportsController extends Controller
                 ->first();
 
             $tanpaPicCount = (clone $countBaseQuery)->withoutActivePic()->count();
+            $tanpaPicKosongCount = (clone $countBaseQuery)->withoutPic()->count();
 
             return [
                 'semua' => (int) ($countsData->semua ?? 0),
                 'tanpa_pic' => $tanpaPicCount,
+                'tanpa_pic_kosong' => $tanpaPicKosongCount,
                 'belum_dibaca' => (int) ($countsData->belum_dibaca ?? 0),
                 'pengaduan' => (int) ($countsData->pengaduan ?? 0),
                 'aspirasi' => (int) ($countsData->aspirasi ?? 0),

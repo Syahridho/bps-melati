@@ -5,14 +5,14 @@ use App\Models\User;
 use Illuminate\Support\Facades\Broadcast;
 use Inertia\Testing\AssertableInertia as Assert;
 
-test('operator opening /settings/password receives auth.user with operator role and name', function () {
+test('operator opening /settings/profile receives auth.user with operator role and name', function () {
     $operator = User::factory()->create([
         'name' => 'Operator Melati',
         'role' => UserRole::Operator,
     ]);
 
     $this->actingAs($operator)
-        ->get('/settings/password')
+        ->get('/settings/profile')
         ->assertOk()
         ->assertInertia(fn (Assert $page) => $page
             ->where('auth.user.id', $operator->id)
@@ -40,7 +40,7 @@ test('operator_tim accessing admin and operator-only routes gets 403 forbidden',
 test('authenticated response contains Cache-Control no-store and private', function () {
     $operator = User::factory()->operator()->create();
 
-    $response = $this->actingAs($operator)->get('/settings/password');
+    $response = $this->actingAs($operator)->get('/settings/profile');
 
     $response->assertOk();
     $cacheControl = $response->headers->get('Cache-Control');
@@ -54,7 +54,7 @@ test('admin logout and subsequent operator login gives operator auth.user in nex
     $operator = User::factory()->operator()->create(['name' => 'Operator User']);
 
     $this->actingAs($admin)
-        ->get('/settings/password')
+        ->get('/settings/profile')
         ->assertInertia(fn (Assert $page) => $page
             ->where('auth.user.id', $admin->id)
             ->where('auth.user.name', 'Admin User')
@@ -63,7 +63,7 @@ test('admin logout and subsequent operator login gives operator auth.user in nex
     $this->post('/logout')->assertRedirect('/');
 
     $this->actingAs($operator)
-        ->get('/settings/password')
+        ->get('/settings/profile')
         ->assertInertia(fn (Assert $page) => $page
             ->where('auth.user.id', $operator->id)
             ->where('auth.user.name', 'Operator User')

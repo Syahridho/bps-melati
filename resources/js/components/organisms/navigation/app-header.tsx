@@ -1,12 +1,11 @@
 import { Breadcrumbs } from '@/components/molecules/breadcrumbs';
 import { Icon } from '@/components/atoms/icon';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { NavigationMenu, NavigationMenuItem, NavigationMenuList, navigationMenuTriggerStyle } from '@/components/ui/navigation-menu';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { useAuthRole } from '@/hooks/use-auth-role';
-import { useInitials } from '@/hooks/use-initials';
+
 import { cn } from '@/lib/utils';
 import { type BreadcrumbItem, type NavItem, type SharedData } from '@/types';
 import { Link, router, usePage } from '@inertiajs/react';
@@ -16,6 +15,7 @@ import { useEffect, useState } from 'react';
 import AppLogo from '@/components/atoms/app-logo';
 import AppLogoIcon from '@/components/atoms/app-logo-icon';
 import { UserMenuContent } from './user-menu-content';
+import { UserAvatar } from '@/components/user-avatar';
 
 const activeItemStyles = 'text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100';
 
@@ -27,7 +27,6 @@ export function AppHeader({ breadcrumbs = [] }: AppHeaderProps) {
     const page = usePage<SharedData>();
     const { inbox_open_count } = page.props;
     const { user, isAdmin, isOperator, isOperatorTim, canAccessInbox } = useAuthRole();
-    const getInitials = useInitials();
     const dashboardUrl = isAdmin ? '/dashboard/admin' : '/dashboard/operator';
 
     const [openCount, setOpenCount] = useState(inbox_open_count ?? 0);
@@ -148,12 +147,7 @@ export function AppHeader({ breadcrumbs = [] }: AppHeaderProps) {
                             <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                     <Button variant="ghost" className="size-10 rounded-full p-1">
-                                        <Avatar className="size-8 overflow-hidden rounded-full">
-                                            <AvatarImage src={user.avatar} alt={user.name} />
-                                            <AvatarFallback className="rounded-lg bg-neutral-200 text-black dark:bg-neutral-700 dark:text-white">
-                                                {getInitials(user.name)}
-                                            </AvatarFallback>
-                                        </Avatar>
+                                        <UserAvatar name={user.name} avatarUrl={user.avatar_url ?? user.avatar} className="size-8" />
                                     </Button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent className="w-56" align="end">

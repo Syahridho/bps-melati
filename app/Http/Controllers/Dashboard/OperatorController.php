@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\OperatorPerformanceService;
 use App\Services\SessionTerminator;
 use App\Services\TicketAssignmentService;
+use App\Services\TicketCacheInvalidator;
 use App\Support\IpMasker;
 use App\Support\UserAgentParser;
 use Illuminate\Http\JsonResponse;
@@ -193,6 +194,9 @@ class OperatorController extends Controller
             app(TicketAssignmentService::class)->notifyOrphanedTickets($operator->fresh() ?? $operator);
         }
 
+        // PIC aktif berubah -> invalidasi cache daftar/badge "Tanpa PIC Aktif".
+        app(TicketCacheInvalidator::class)->invalidateTicket();
+
         return redirect()->back()->with('flash', [
             'success' => $reason === SessionTerminator::REASON_DEACTIVATED
                 ? "Akun {$operator->name} dinonaktifkan dan sesi aktifnya telah diakhiri."
@@ -225,6 +229,8 @@ class OperatorController extends Controller
         $operator->delete();
 
         app(TicketAssignmentService::class)->notifyOrphanedTickets($operator);
+
+        app(TicketCacheInvalidator::class)->invalidateTicket();
 
         self::clearCache();
 

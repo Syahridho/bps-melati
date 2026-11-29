@@ -17,7 +17,8 @@ export type FilterTab =
     | 'respon_substantif'
     | 'berkadar_pengawasan'
     | 'ditandai'
-    | 'tanpa_pic';
+    | 'tanpa_pic'
+    | 'tanpa_pic_kosong';
 
 export interface Attachment {
     id: number;
@@ -179,6 +180,7 @@ export interface IncomingReportsProps extends SharedData {
         berkadar_pengawasan: number;
         ditandai: number;
         tanpa_pic: number;
+        tanpa_pic_kosong: number;
     };
     inbox_open_count: number;
     activeAssignmentMode: 'free' | 'claim' | 'round_robin';

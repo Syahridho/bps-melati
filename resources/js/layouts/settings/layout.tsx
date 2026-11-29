@@ -74,13 +74,8 @@ export default function SettingsLayout({
               ]
             : []),
         {
-            title: 'Kata Sandi',
-            url: '/settings/password',
-            icon: null,
-        },
-        {
-            title: 'Tema',
-            url: '/settings/appearance',
+            title: 'Profil',
+            url: '/settings/profile',
             icon: null,
         },
     ];

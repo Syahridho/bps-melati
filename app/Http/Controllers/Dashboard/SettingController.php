@@ -163,9 +163,4 @@ class SettingController extends Controller
             'success' => 'Pengaturan penanda tangan laporan berhasil diperbarui!',
         ]);
     }
-
-    public function indexAppearce()
-    {
-        return Inertia::render('settings/appearance/index');
-    }
 }

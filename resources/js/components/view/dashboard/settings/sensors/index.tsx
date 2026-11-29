@@ -1,7 +1,7 @@
 import { RowActionsMenu } from '@/components/molecules/row-actions-menu';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { CardDescription, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -83,74 +83,67 @@ export default function SensorsSettingsView() {
                         </div>
                     </div>
 
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Daftar Kata Terlarang</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="overflow-x-auto">
-                                <Table>
-                                    <TableHeader>
-                                        <TableRow>
-                                            <TableHead>Kata</TableHead>
-                                            <TableHead>Mode Pencocokan</TableHead>
-                                            <TableHead className="text-center">Status</TableHead>
-                                            <TableHead className="w-[80px] text-right">Aksi</TableHead>
+                    <div className="rounded-md border">
+                        <Table>
+                            <TableHeader>
+                                <TableRow>
+                                    <TableHead>Kata</TableHead>
+                                    <TableHead>Mode Pencocokan</TableHead>
+                                    <TableHead className="text-center">Status</TableHead>
+                                    <TableHead className="w-[80px] text-right">Aksi</TableHead>
+                                </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                                {filteredWords.length === 0 ? (
+                                    <TableRow>
+                                        <TableCell colSpan={4} className="text-muted-foreground h-24 text-center">
+                                            Belum ada kata terlarang.
+                                        </TableCell>
+                                    </TableRow>
+                                ) : (
+                                    filteredWords.map((item) => (
+                                        <TableRow key={item.id}>
+                                            <TableCell className="font-mono text-sm">{item.word}</TableCell>
+                                            <TableCell>
+                                                <Badge variant={item.match_type === 'anywhere' ? 'default' : 'secondary'}>
+                                                    {item.match_type === 'anywhere' ? 'Di mana saja' : 'Kata utuh'}
+                                                </Badge>
+                                            </TableCell>
+                                            <TableCell className="text-center">
+                                                <Switch
+                                                    checked={item.is_active}
+                                                    onCheckedChange={() => handleToggle(item)}
+                                                    aria-label={`Ubah status ${item.word}`}
+                                                />
+                                            </TableCell>
+                                            <TableCell className="text-right">
+                                                <RowActionsMenu
+                                                    items={[
+                                                        {
+                                                            label: 'Edit',
+                                                            icon: Edit,
+                                                            onSelect: () => openEditModal(item),
+                                                        },
+                                                        {
+                                                            label: 'Hapus',
+                                                            icon: Trash2,
+                                                            variant: 'destructive',
+                                                            onSelect: () => openDeleteModal(item),
+                                                        },
+                                                    ]}
+                                                />
+                                            </TableCell>
                                         </TableRow>
-                                    </TableHeader>
-                                    <TableBody>
-                                        {filteredWords.length === 0 ? (
-                                            <TableRow>
-                                                <TableCell colSpan={4} className="text-muted-foreground h-24 text-center">
-                                                    Belum ada kata terlarang.
-                                                </TableCell>
-                                            </TableRow>
-                                        ) : (
-                                            filteredWords.map((item) => (
-                                                <TableRow key={item.id}>
-                                                    <TableCell className="font-mono text-sm">{item.word}</TableCell>
-                                                    <TableCell>
-                                                        <Badge variant={item.match_type === 'anywhere' ? 'default' : 'secondary'}>
-                                                            {item.match_type === 'anywhere' ? 'Di mana saja' : 'Kata utuh'}
-                                                        </Badge>
-                                                    </TableCell>
-                                                    <TableCell className="text-center">
-                                                        <Switch
-                                                            checked={item.is_active}
-                                                            onCheckedChange={() => handleToggle(item)}
-                                                            aria-label={`Ubah status ${item.word}`}
-                                                        />
-                                                    </TableCell>
-                                                    <TableCell className="text-right">
-                                                        <RowActionsMenu
-                                                            items={[
-                                                                {
-                                                                    label: 'Edit',
-                                                                    icon: Edit,
-                                                                    onSelect: () => openEditModal(item),
-                                                                },
-                                                                {
-                                                                    label: 'Hapus',
-                                                                    icon: Trash2,
-                                                                    variant: 'destructive',
-                                                                    onSelect: () => openDeleteModal(item),
-                                                                },
-                                                            ]}
-                                                        />
-                                                    </TableCell>
-                                                </TableRow>
-                                            ))
-                                        )}
-                                    </TableBody>
-                                </Table>
-                                <p className="text-muted-foreground mt-3 text-xs">
-                                    Kata dengan panjang 5 huruf atau lebih default menggunakan mode <em>Di mana saja</em> (cocok di seluruh teks,
-                                    termasuk yang menempel). Kata pendek (4 huruf atau kurang) default menggunakan mode <em>Kata utuh</em> (hanya
-                                    cocok sebagai kata tersendiri).
-                                </p>
-                            </div>
-                        </CardContent>
-                    </Card>
+                                    ))
+                                )}
+                            </TableBody>
+                        </Table>
+                        <p className="text-muted-foreground mt-3 text-xs">
+                            Kata dengan panjang 5 huruf atau lebih default menggunakan mode <em>Di mana saja</em> (cocok di seluruh teks, termasuk
+                            yang menempel). Kata pendek (4 huruf atau kurang) default menggunakan mode <em>Kata utuh</em> (hanya cocok sebagai kata
+                            tersendiri).
+                        </p>
+                    </div>
 
                     <SensorFormDialog
                         open={isCreateOpen}

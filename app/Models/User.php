@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\HasApiTokens;
 use NotificationChannels\WebPush\HasPushSubscriptions;
 
@@ -28,6 +29,7 @@ class User extends Authenticatable
     protected $fillable = [
         'name',
         'email',
+        'avatar_path',
         'password',
         'role',
         'is_active',
@@ -209,5 +211,23 @@ class User extends Authenticatable
     public function assignedTickets(): HasMany
     {
         return $this->hasMany(Ticket::class, 'assigned_to');
+    }
+
+    /**
+     * URL publik avatar (null bila belum ada foto). Versi updated_at untuk cache-bust.
+     */
+    public function getAvatarUrlAttribute(): ?string
+    {
+        if (blank($this->avatar_path)) {
+            return null;
+        }
+
+        $url = Storage::url($this->avatar_path);
+
+        if ($this->updated_at !== null) {
+            $url .= '?v='.$this->updated_at->timestamp;
+        }
+
+        return $url;
     }
 }

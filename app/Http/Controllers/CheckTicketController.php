@@ -86,7 +86,7 @@ class CheckTicketController extends Controller
                             $isReporter = $isSystem || $response->user_id === null || $response->type === 'balasan_pelapor';
                             $userName = $isReporter
                                 ? ($t->reporter_name ? $t->reporter_name.' (Pelapor)' : 'Pelapor')
-                                : ($response->user?->name ?? 'Petugas BPS');
+                                : 'Petugas';
 
                             return [
                                 'id' => $response->id,

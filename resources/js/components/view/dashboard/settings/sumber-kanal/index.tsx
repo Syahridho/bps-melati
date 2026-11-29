@@ -1,7 +1,7 @@
 import { RowActionsMenu, type RowActionItem } from '@/components/molecules/row-actions-menu';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { CardDescription, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useSumberKanalManagement } from '@/hooks/use-sumber-kanal-management';
 import AppLayout from '@/layouts/app-layout';
@@ -75,103 +75,99 @@ export default function SumberKanalSettingsView() {
                             <span>{successMessage}</span>
                         </div>
                     )}
+                    <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+                        <div>
+                            <CardTitle className="text-lg font-bold">Sumber Kanal</CardTitle>
+                            <CardDescription>Kanal induk ditampilkan di grafik dashboard; sub-kanal digabung ke induknya.</CardDescription>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                            <Button variant="outline" onClick={() => openCreateModal()} className="gap-2">
+                                <Plus className="h-4 w-4" />
+                                Tambah Kanal
+                            </Button>
+                            <Button onClick={() => openCreateModal()} className="gap-2">
+                                <Plus className="h-4 w-4" />
+                                Tambah Sub Kanal
+                            </Button>
+                        </div>
+                    </div>
 
-                    <Card>
-                        <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                            <div>
-                                <CardTitle className="text-lg font-bold">Sumber Kanal</CardTitle>
-                                <CardDescription>Kanal induk ditampilkan di grafik dashboard; sub-kanal digabung ke induknya.</CardDescription>
-                            </div>
-                            <div className="flex flex-wrap gap-2">
-                                <Button variant="outline" onClick={() => openCreateModal()} className="gap-2">
-                                    <Plus className="h-4 w-4" />
-                                    Tambah Kanal
-                                </Button>
-                                <Button onClick={() => openCreateModal()} className="gap-2">
-                                    <Plus className="h-4 w-4" />
-                                    Tambah Sub Kanal
-                                </Button>
-                            </div>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="rounded-md border">
-                                <Table>
-                                    <TableHeader>
-                                        <TableRow>
-                                            <TableHead>Nama</TableHead>
-                                            <TableHead>Warna</TableHead>
-                                            <TableHead>Urutan</TableHead>
-                                            <TableHead>Status</TableHead>
-                                            <TableHead>Jumlah Tiket</TableHead>
-                                            <TableHead className="w-[80px] text-right">Aksi</TableHead>
-                                        </TableRow>
-                                    </TableHeader>
-                                    <TableBody>
-                                        {channels.length === 0 ? (
-                                            <TableRow>
-                                                <TableCell colSpan={6} className="text-muted-foreground h-24 text-center">
-                                                    Belum ada kanal.
+                    <div className="rounded-md border">
+                        <Table>
+                            <TableHeader>
+                                <TableRow>
+                                    <TableHead>Nama</TableHead>
+                                    <TableHead>Warna</TableHead>
+                                    <TableHead>Urutan</TableHead>
+                                    <TableHead>Status</TableHead>
+                                    <TableHead>Jumlah Tiket</TableHead>
+                                    <TableHead className="w-[80px] text-right">Aksi</TableHead>
+                                </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                                {channels.length === 0 ? (
+                                    <TableRow>
+                                        <TableCell colSpan={6} className="text-muted-foreground h-24 text-center">
+                                            Belum ada kanal.
+                                        </TableCell>
+                                    </TableRow>
+                                ) : (
+                                    channels.flatMap((root) => [
+                                        <TableRow key={root.id} className="font-medium">
+                                            <TableCell>{root.name}</TableCell>
+                                            <TableCell>
+                                                <span className="flex items-center gap-2">
+                                                    <span
+                                                        className="inline-block h-4 w-4 rounded-full border"
+                                                        style={{ backgroundColor: root.effective_color ?? root.color ?? 'transparent' }}
+                                                    />
+                                                    <span className="font-mono text-xs">{root.color ?? '-'}</span>
+                                                </span>
+                                            </TableCell>
+                                            <TableCell>{root.sort_order}</TableCell>
+                                            <TableCell>
+                                                <Badge variant={root.is_active ? 'default' : 'secondary'}>
+                                                    {root.is_active ? 'Aktif' : 'Nonaktif'}
+                                                </Badge>
+                                            </TableCell>
+                                            <TableCell>{root.tickets_count}</TableCell>
+                                            <TableCell className="text-right">
+                                                <RowActionsMenu items={buildChannelActions(root, root.children.length > 0)} />
+                                            </TableCell>
+                                        </TableRow>,
+                                        ...root.children.map((child) => (
+                                            <TableRow key={child.id} className="bg-muted/30">
+                                                <TableCell className="text-muted-foreground pl-8">↳ {child.name}</TableCell>
+                                                <TableCell>
+                                                    <span className="flex items-center gap-2">
+                                                        <span
+                                                            className="inline-block h-3 w-3 rounded-full border"
+                                                            style={{ backgroundColor: child.effective_color ?? child.color ?? 'transparent' }}
+                                                        />
+                                                        <span className="font-mono text-xs">{child.color ?? '(warisan)'}</span>
+                                                    </span>
+                                                </TableCell>
+                                                <TableCell>{child.sort_order}</TableCell>
+                                                <TableCell>
+                                                    <Badge variant={child.is_active ? 'default' : 'secondary'}>
+                                                        {child.is_active ? 'Aktif' : 'Nonaktif'}
+                                                    </Badge>
+                                                </TableCell>
+                                                <TableCell>{child.tickets_count}</TableCell>
+                                                <TableCell className="text-right">
+                                                    <RowActionsMenu items={buildChannelActions(child, false)} />
                                                 </TableCell>
                                             </TableRow>
-                                        ) : (
-                                            channels.flatMap((root) => [
-                                                <TableRow key={root.id} className="font-medium">
-                                                    <TableCell>{root.name}</TableCell>
-                                                    <TableCell>
-                                                        <span className="flex items-center gap-2">
-                                                            <span
-                                                                className="inline-block h-4 w-4 rounded-full border"
-                                                                style={{ backgroundColor: root.effective_color ?? root.color ?? 'transparent' }}
-                                                            />
-                                                            <span className="font-mono text-xs">{root.color ?? '-'}</span>
-                                                        </span>
-                                                    </TableCell>
-                                                    <TableCell>{root.sort_order}</TableCell>
-                                                    <TableCell>
-                                                        <Badge variant={root.is_active ? 'default' : 'secondary'}>
-                                                            {root.is_active ? 'Aktif' : 'Nonaktif'}
-                                                        </Badge>
-                                                    </TableCell>
-                                                    <TableCell>{root.tickets_count}</TableCell>
-                                                    <TableCell className="text-right">
-                                                        <RowActionsMenu items={buildChannelActions(root, root.children.length > 0)} />
-                                                    </TableCell>
-                                                </TableRow>,
-                                                ...root.children.map((child) => (
-                                                    <TableRow key={child.id} className="bg-muted/30">
-                                                        <TableCell className="text-muted-foreground pl-8">↳ {child.name}</TableCell>
-                                                        <TableCell>
-                                                            <span className="flex items-center gap-2">
-                                                                <span
-                                                                    className="inline-block h-3 w-3 rounded-full border"
-                                                                    style={{ backgroundColor: child.effective_color ?? child.color ?? 'transparent' }}
-                                                                />
-                                                                <span className="font-mono text-xs">{child.color ?? '(warisan)'}</span>
-                                                            </span>
-                                                        </TableCell>
-                                                        <TableCell>{child.sort_order}</TableCell>
-                                                        <TableCell>
-                                                            <Badge variant={child.is_active ? 'default' : 'secondary'}>
-                                                                {child.is_active ? 'Aktif' : 'Nonaktif'}
-                                                            </Badge>
-                                                        </TableCell>
-                                                        <TableCell>{child.tickets_count}</TableCell>
-                                                        <TableCell className="text-right">
-                                                            <RowActionsMenu items={buildChannelActions(child, false)} />
-                                                        </TableCell>
-                                                    </TableRow>
-                                                )),
-                                            ])
-                                        )}
-                                    </TableBody>
-                                </Table>
-                            </div>
-                            <p className="text-muted-foreground mt-3 text-xs">
-                                Menonaktifkan kanal induk akan menyembunyikan sub-kanalnya dari pilihan form dan grafik dashboard. Kanal yang sudah
-                                dipakai tiket tidak dapat dihapus.
-                            </p>
-                        </CardContent>
-                    </Card>
+                                        )),
+                                    ])
+                                )}
+                            </TableBody>
+                        </Table>
+                    </div>
+                    <p className="text-muted-foreground mt-3 text-xs">
+                        Menonaktifkan kanal induk akan menyembunyikan sub-kanalnya dari pilihan form dan grafik dashboard. Kanal yang sudah dipakai
+                        tiket tidak dapat dihapus.
+                    </p>
 
                     <ChannelFormDialog
                         open={isCreateOpen}

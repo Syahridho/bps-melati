@@ -305,10 +305,30 @@ class Ticket extends Model
     }
 
     /**
-     * Scope filter per tab yang dipakai bersama di Laporan Masuk dan Input Data.
+     * Tiket aktif yang kolom PIC-nya benar-benar NULL (belum ditugaskan).
      */
+    public function scopeWithoutPic(Builder $query): Builder
+    {
+        return $query->where('status', '!=', 'selesai')
+            ->whereNull('assigned_to');
+    }
+
     /**
-     * Tiket aktif pada mode claim/round robin yang PIC-nya kosong atau tidak aktif.
+     * Alias scope lama: tiket yang PIC-nya tidak aktif/tidak valid.
+     */
+    public function scopeWithInactivePic(Builder $query): Builder
+    {
+        return $this->scopeWithoutActivePic($query);
+    }
+
+    /**
+     * Tiket aktif pada mode claim/round robin yang tidak memiliki PIC aktif.
+     *
+     * "Tidak memiliki PIC aktif" berarti assigned_to NULL, atau PIC-nya
+     * hilang/tidak ditemukan, nonaktif, tidak tersedia, atau sudah dihapus.
+     * Didefinisikan lewat satu `whereDoesntHave` agar badge dan daftar
+     * memakai kondisi identik dan konsisten (termasuk operator yang sudah
+     * dihapus keras / ID tidak valid).
      */
     public function scopeWithoutActivePic(Builder $query): Builder
     {
@@ -316,10 +336,10 @@ class Ticket extends Model
             ->whereIn('assignment_mode', ['claim', 'round_robin'])
             ->where(function (Builder $query): void {
                 $query->whereNull('assigned_to')
-                    ->orWhereHas('assignedTo', function (Builder $userQuery): void {
-                        $userQuery->where('is_active', false)
-                            ->orWhere('is_available', false)
-                            ->orWhereNotNull('deleted_at');
+                    ->orWhereDoesntHave('assignedTo', function (Builder $userQuery): void {
+                        $userQuery->where('is_active', true)
+                            ->where('is_available', true)
+                            ->whereNull('deleted_at');
                     });
             });
     }
@@ -343,6 +363,7 @@ class Ticket extends Model
     {
         return match ($tab) {
             'tanpa_pic' => $query->withoutActivePic(),
+            'tanpa_pic_kosong' => $query->withoutPic(),
             'belum_dibaca' => $query->where('is_read', false),
             'pengaduan' => $query->where('classification', 'pengaduan'),
             'aspirasi' => $query->where('classification', 'aspirasi'),

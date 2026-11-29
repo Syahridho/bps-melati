@@ -21,7 +21,12 @@ export function IncomingReportsFilterTabs({ currentFilter, counts, onFilterChang
         { key: 'respon_substantif', label: 'Respon Substantif', count: counts.respon_substantif },
         { key: 'berkadar_pengawasan', label: 'Berkadar Pengawasan', count: counts.berkadar_pengawasan },
         { key: 'ditandai', label: 'Ditandai', count: counts.ditandai },
-        ...(showTanpaPic ? [{ key: 'tanpa_pic' as FilterTab, label: 'Tanpa PIC Aktif', count: counts.tanpa_pic }] : []),
+        ...(showTanpaPic
+            ? [
+                  { key: 'tanpa_pic_kosong' as FilterTab, label: 'Tanpa PIC', count: counts.tanpa_pic_kosong },
+                  { key: 'tanpa_pic' as FilterTab, label: 'PIC Tidak Aktif', count: counts.tanpa_pic },
+              ]
+            : []),
     ];
 
     return (
@@ -50,7 +55,9 @@ export function IncomingReportsFilterTabs({ currentFilter, counts, onFilterChang
                                     'inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[10px] leading-none font-semibold whitespace-nowrap tabular-nums transition-colors',
                                     currentFilter === tab.key
                                         ? 'bg-primary-foreground/20 text-primary-foreground'
-                                        : 'bg-muted text-muted-foreground group-hover:text-foreground dark:bg-muted/80',
+                                        : tab.key === 'tanpa_pic_kosong' && (tab.count ?? 0) > 0
+                                          ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                                          : 'bg-muted text-muted-foreground group-hover:text-foreground dark:bg-muted/80',
                                 )}
                             >
                                 {countInfo.formatted}

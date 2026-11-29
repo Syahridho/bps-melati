@@ -2,7 +2,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { OperatorCombobox } from '@/components/tickets/operator-combobox';
 import { type AssignableOperator } from '@/types/incoming-reports';
 import { router, useForm } from '@inertiajs/react';
 import { LoaderCircle, UserRoundCog } from 'lucide-react';
@@ -16,10 +16,11 @@ interface TicketReassignDialogProps {
     onOpenChange: (open: boolean) => void;
     ticketId: number;
     currentPicId: number | null;
+    currentPicName?: string | null;
     operators: AssignableOperator[];
 }
 
-export function TicketReassignDialog({ open, onOpenChange, ticketId, currentPicId, operators }: TicketReassignDialogProps) {
+export function TicketReassignDialog({ open, onOpenChange, ticketId, currentPicId, currentPicName, operators }: TicketReassignDialogProps) {
     const [releasing, setReleasing] = useState(false);
 
     const form = useForm({
@@ -89,19 +90,14 @@ export function TicketReassignDialog({ open, onOpenChange, ticketId, currentPicI
                 <div className="space-y-4">
                     <div className="space-y-2">
                         <Label htmlFor="assignment-pic">Operator</Label>
-                        <Select value={form.data.assigned_to} onValueChange={(value) => form.setData('assigned_to', value)}>
-                            <SelectTrigger id="assignment-pic">
-                                <SelectValue placeholder="Pilih operator" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value={NO_PIC}>Tanpa PIC</SelectItem>
-                                {operators.map((operator) => (
-                                    <SelectItem key={operator.id} value={String(operator.id)}>
-                                        {operator.name}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                        <OperatorCombobox
+                            operators={operators}
+                            value={form.data.assigned_to}
+                            onChange={(value) => form.setData('assigned_to', value)}
+                            disabled={form.processing}
+                            placeholder="Pilih operator"
+                            selectedLabel={currentPicName}
+                        />
                         {form.errors.assigned_to && <p className="text-destructive text-xs">{form.errors.assigned_to}</p>}
                     </div>
 
@@ -126,7 +122,7 @@ export function TicketReassignDialog({ open, onOpenChange, ticketId, currentPicI
                         <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={form.processing}>
                             Batal
                         </Button>
-                        <Button type="button" onClick={handleSubmit} disabled={form.processing}>
+                        <Button type="button" onClick={handleSubmit} disabled={form.processing || form.data.assigned_to === (currentPicId ? String(currentPicId) : NO_PIC)}>
                             {form.processing && <LoaderCircle className="mr-2 size-4 animate-spin" />}
                             Simpan
                         </Button>

@@ -140,6 +140,7 @@ export default function ShowIncomingReportsView() {
                             onOpenChange={setIsReassignOpen}
                             ticketId={ticket.id}
                             currentPicId={ticket.assigned_to ?? null}
+                            currentPicName={ticket.assigned_to_name ?? null}
                             operators={assignableOperators}
                         />
                     )}

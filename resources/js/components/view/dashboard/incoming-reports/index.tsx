@@ -102,9 +102,7 @@ export default function IncomingReportsView({ mode = 'incoming' }: IncomingRepor
                         to={filters.to}
                         onRangeChange={handleRangeChange}
                         channelFilter={
-                            channels.length > 0 ? (
-                                <ChannelFilter channels={channels} value={selectedChannels} onApply={handleChannelChange} />
-                            ) : null
+                            channels.length > 0 ? <ChannelFilter channels={channels} value={selectedChannels} onApply={handleChannelChange} /> : null
                         }
                     />
 
@@ -125,6 +123,10 @@ export default function IncomingReportsView({ mode = 'incoming' }: IncomingRepor
                                     assignmentMode={activeAssignmentMode}
                                     incomingHref={route(`${routePrefix}.incoming-reports.index`)}
                                 />
+                            ) : filters.filter === 'tanpa_pic_kosong' ? (
+                                <p className="text-sm">Semua laporan sudah memiliki PIC</p>
+                            ) : filters.filter === 'tanpa_pic' ? (
+                                <p className="text-sm">Tidak ada laporan dengan PIC nonaktif</p>
                             ) : (
                                 <p className="text-sm">Tidak ada laporan pada rentang ini</p>
                             )}

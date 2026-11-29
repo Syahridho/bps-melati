@@ -53,7 +53,13 @@ class HandleInertiaRequests extends Middleware
                 ? $resolveQuote
                 : Inertia::optional($resolveQuote),
             'auth' => [
-                'user' => $request->user(),
+                'user' => $request->user() === null ? null : [
+                    'id' => $request->user()->id,
+                    'name' => $request->user()->name,
+                    'email' => $request->user()->email,
+                    'role' => $request->user()->role?->value,
+                    'avatar_url' => $request->user()->avatar_url,
+                ],
             ],
             'inbox_open_count' => fn () => ($request->user()?->isAdmin() || $request->user()?->isOperator())
                 ? InboxCounter::getCounts($request->user())['semua']
