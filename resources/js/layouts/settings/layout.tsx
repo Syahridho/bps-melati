@@ -33,11 +33,6 @@ export default function SettingsLayout({
                       icon: null,
                   },
                   {
-                      title: 'Penilaian Pelapor',
-                      url: '/settings/rating',
-                      icon: null,
-                  },
-                  {
                       title: 'Sumber Kanal',
                       url: '/settings/sumber-kanal',
                       icon: null,
@@ -116,7 +111,7 @@ export default function SettingsLayout({
                 <Separator className="my-6 md:hidden" />
 
                 <div className="flex-1">
-                    <section className="space-y-12">{children}</section>
+                    <section className="space-y-2">{children}</section>
                 </div>
             </div>
         </div>

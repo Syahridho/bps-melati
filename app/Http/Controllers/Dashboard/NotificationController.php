@@ -4,7 +4,10 @@ namespace App\Http\Controllers\Dashboard;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\UpdateDashboardLiveRequest;
+use App\Http\Requests\Settings\UpdateRatingSettingRequest;
 use App\Models\Setting;
+use App\Services\RatingSettingService;
+use App\Support\AppSettings;
 use App\Support\DashboardStats;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Cache;
@@ -20,11 +23,20 @@ class NotificationController extends Controller
     public function index(): Response
     {
         $user = auth()->user();
+        $isAdmin = $user?->isAdmin() ?? false;
 
-        return Inertia::render('settings/notification/index', [
+        $props = [
             'dashboardLiveEnabled' => (bool) Setting::get('dashboard_live_enabled', true),
-            'canManageGlobal' => $user?->isAdmin() ?? false,
-        ]);
+            'canManageGlobal' => $isAdmin,
+        ];
+
+        // Rating setting hanya dikirim ke admin (tidak bocor ke operator).
+        if ($isAdmin) {
+            $props['ratingEnabled'] = AppSettings::ratingEnabled();
+            $props['rating_enabled'] = AppSettings::ratingEnabled();
+        }
+
+        return Inertia::render('settings/notification/index', $props);
     }
 
     /**
@@ -42,6 +54,20 @@ class NotificationController extends Controller
 
         return back()->with('flash', [
             'success' => 'Pengaturan pembaruan realtime dashboard diperbarui.',
+        ]);
+    }
+
+    /**
+     * Perbarui pengaturan penilaian pelapor (hanya admin).
+     */
+    public function updateRating(UpdateRatingSettingRequest $request): RedirectResponse
+    {
+        $validated = $request->validated();
+
+        RatingSettingService::setRatingEnabled((bool) $validated['rating_enabled'], $request->user());
+
+        return back()->with('flash', [
+            'success' => 'Pengaturan penilaian pelapor berhasil diperbarui!',
         ]);
     }
 }

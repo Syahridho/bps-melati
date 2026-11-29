@@ -124,7 +124,6 @@ class AppServiceProvider extends ServiceProvider
                     $aliases = [
                         'settings.android.index' => 'settings.android',
                         'settings.application.assignment-mode' => 'settings.assignment-mode',
-                        'settings.application.rating' => 'settings.rating',
                     ];
                     foreach ($aliases as $alias => $canonical) {
                         if (isset($nameList[$canonical]) && ! isset($nameList[$alias])) {

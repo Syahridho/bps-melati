@@ -432,6 +432,70 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
         ],
     },
     {
+        id: 'settings-rating',
+        method: 'GET',
+        path: '/api/settings/rating',
+        title: 'Status Penilaian Pelapor',
+        description:
+            'Mengembalikan status fitur penilaian pelapor. Gunakan untuk menentukan apakah aplikasi menampilkan ' +
+            'input rating bintang dan komentar saat pelapor menutup laporan. Respons no-store agar perubahan admin langsung terlihat.',
+        auth: 'api-key',
+        rateLimit: '60 request per menit (per IP)',
+        params: [
+            {
+                name: 'X-API-KEY',
+                location: 'header',
+                type: 'string',
+                required: true,
+                description: 'API key aplikasi.',
+                example: 'YOUR_API_KEY',
+            },
+        ],
+        success: {
+            statusCode: 200,
+            description: 'Status penilaian pelapor.',
+            body: JSON.stringify(
+                {
+                    success: true,
+                    message: null,
+                    data: { rating_enabled: true },
+                },
+                null,
+                2,
+            ),
+        },
+        errors: [
+            {
+                statusCode: 401,
+                description: 'API key tidak valid atau hilang.',
+                body: JSON.stringify({ success: false, message: 'Unauthorized. Invalid or missing API key.' }, null, 2),
+            },
+            {
+                statusCode: 429,
+                description: 'Terlalu banyak request.',
+                body: JSON.stringify({ message: 'Terlalu banyak request.', code: 'throttled' }, null, 2),
+            },
+        ],
+        codeExamples: [
+            {
+                label: 'cURL',
+                code: `curl -X GET "${BASE_URL_PLACEHOLDER}/api/settings/rating" \\\n  -H "X-API-KEY: YOUR_API_KEY"`,
+            },
+            {
+                label: 'JavaScript (fetch)',
+                code: `fetch('${BASE_URL_PLACEHOLDER}/api/settings/rating', {\n  headers: { 'X-API-KEY': 'YOUR_API_KEY' }\n}).then(r => r.json());`,
+            },
+            {
+                label: 'PHP (Laravel Http)',
+                code: `$response = Http::withHeaders([\n  'X-API-KEY' => 'YOUR_API_KEY',\n])->get('${BASE_URL_PLACEHOLDER}/api/settings/rating');`,
+            },
+            {
+                label: 'Dart/Flutter (http)',
+                code: `final response = await http.get(\n  Uri.parse('${BASE_URL_PLACEHOLDER}/api/settings/rating'),\n  headers: { 'X-API-KEY': 'YOUR_API_KEY' },\n);`,
+            },
+        ],
+    },
+    {
         id: 'tickets-check-query',
         method: 'GET',
         path: '/api/check',
@@ -475,6 +539,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
                         channel: 'Website',
                         created_at: '2026-11-07T21:00:00+07:00',
                         completed_at: null,
+                        rating_enabled: true,
                         attachments: [],
                         responses: [],
                     },
@@ -568,6 +633,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
                         channel: 'Website',
                         created_at: '2026-11-07T21:00:00+07:00',
                         completed_at: null,
+                        rating_enabled: true,
                         attachments: [],
                         responses: [],
                     },
@@ -727,7 +793,10 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
         method: 'POST',
         path: '/api/check/{ticketNumber}/complete',
         title: 'Tandai Tiket Selesai',
-        description: 'Pelapor menandai tiket sebagai selesai.',
+        description:
+            'Pelapor menandai tiket sebagai selesai. Field rating dan comment bersifat opsional dan hanya ' +
+            'dipertimbangkan jika fitur penilaian pelapor aktif (cek GET /api/settings/rating). ' +
+            'Saat fitur nonaktif, rating dan comment yang dikirim diabaikan tanpa error (backward compatible).',
         auth: 'api-key',
         rateLimit: '10 request per menit (per IP)',
         params: [
@@ -747,6 +816,30 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
                 description: 'Nomor tiket (harus di-URL-encode jika mengandung "/").',
                 example: 'L-1400%2F112026%2F0001',
             },
+            {
+                name: 'access_code',
+                location: 'body',
+                type: 'string',
+                required: false,
+                description: 'Kode akses tiket (opsional).',
+                example: 'abc123',
+            },
+            {
+                name: 'rating',
+                location: 'body',
+                type: 'integer',
+                required: false,
+                description: 'Rating 1-5. Hanya disimpan jika fitur penilaian pelapor aktif.',
+                example: '5',
+            },
+            {
+                name: 'comment',
+                location: 'body',
+                type: 'string',
+                required: false,
+                description: 'Komentar opsional (maksimal 1000 karakter).',
+                example: 'Pelayanan cepat dan ramah',
+            },
         ],
         success: {
             statusCode: 200,
@@ -755,6 +848,12 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
                 {
                     success: true,
                     message: 'Laporan telah ditandai selesai.',
+                    data: {
+                        rating: 5,
+                        rating_comment: 'Pelayanan cepat dan ramah',
+                        rated_at: '2026-11-07T21:00:00+07:00',
+                        completed_at: '2026-11-07T21:00:00+07:00',
+                    },
                 },
                 null,
                 2,
@@ -772,6 +871,11 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
                 body: JSON.stringify({ success: false, message: 'Nomor tiket tidak ditemukan.' }, null, 2),
             },
             {
+                statusCode: 422,
+                description: 'Rating di luar rentang 1-5 saat fitur aktif.',
+                body: JSON.stringify({ message: 'The rating field must be between 1 and 5.', errors: { rating: ['The rating field must be between 1 and 5.'] } }, null, 2),
+            },
+            {
                 statusCode: 429,
                 description: 'Terlalu banyak request.',
                 body: JSON.stringify({ message: 'Terlalu banyak request.', code: 'throttled' }, null, 2),
@@ -780,19 +884,19 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
         codeExamples: [
             {
                 label: 'cURL',
-                code: `curl -X POST "${BASE_URL_PLACEHOLDER}/api/check/L-1400%2F112026%2F0001/complete" \\\n  -H "X-API-KEY: YOUR_API_KEY"`,
+                code: `curl -X POST "${BASE_URL_PLACEHOLDER}/api/check/L-1400%2F112026%2F0001/complete" \\\n  -H "X-API-KEY: YOUR_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"rating":5,"comment":"Pelayanan cepat dan ramah"}'`,
             },
             {
                 label: 'JavaScript (fetch)',
-                code: `const ticketNumber = encodeURIComponent('L-1400/112026/0001');\nfetch('${BASE_URL_PLACEHOLDER}/api/check/' + ticketNumber + '/complete', {\n  method: 'POST',\n  headers: { 'X-API-KEY': 'YOUR_API_KEY' }\n}).then(r => r.json());`,
+                code: `const ticketNumber = encodeURIComponent('L-1400/112026/0001');\nfetch('${BASE_URL_PLACEHOLDER}/api/check/' + ticketNumber + '/complete', {\n  method: 'POST',\n  headers: { 'X-API-KEY': 'YOUR_API_KEY', 'Content-Type': 'application/json' },\n  body: JSON.stringify({ rating: 5, comment: 'Pelayanan cepat dan ramah' }),\n}).then(r => r.json());`,
             },
             {
                 label: 'PHP (Laravel Http)',
-                code: `$response = Http::withHeaders([\n  'X-API-KEY' => 'YOUR_API_KEY',\n])\n  ->post('${BASE_URL_PLACEHOLDER}/api/check/' . rawurlencode('L-1400/112026/0001') . '/complete');`,
+                code: `$response = Http::withHeaders([\n  'X-API-KEY' => 'YOUR_API_KEY',\n])\n  ->post('${BASE_URL_PLACEHOLDER}/api/check/' . rawurlencode('L-1400/112026/0001') . '/complete', [\n    'rating' => 5,\n    'comment' => 'Pelayanan cepat dan ramah',\n  ]);`,
             },
             {
                 label: 'Dart/Flutter (http)',
-                code: `final ticketNumber = Uri.encodeComponent('L-1400/112026/0001');\nfinal response = await http.post(\n  Uri.parse('${BASE_URL_PLACEHOLDER}/api/check/' + ticketNumber + '/complete'),\n  headers: { 'X-API-KEY': 'YOUR_API_KEY' },\n);`,
+                code: `final ticketNumber = Uri.encodeComponent('L-1400/112026/0001');\nfinal response = await http.post(\n  Uri.parse('${BASE_URL_PLACEHOLDER}/api/check/' + ticketNumber + '/complete'),\n  headers: {\n    'X-API-KEY': 'YOUR_API_KEY',\n    'Content-Type': 'application/json',\n  },\n  body: jsonEncode({ rating: 5, comment: 'Pelayanan cepat dan ramah' }),\n);`,
             },
         ],
     },

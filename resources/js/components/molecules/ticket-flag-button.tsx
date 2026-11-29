@@ -130,7 +130,7 @@ export function TicketFlagButton({
         return (
             <div className="flex items-center gap-2">
                 {flagged && (
-                    <TooltipProvider delayDuration={200}>
+                    <TooltipProvider delayDuration={0}>
                         <Tooltip>
                             <TooltipTrigger asChild>
                                 <Badge variant="outline" className="border-orange-500/50 bg-orange-500/10 text-orange-600 dark:text-orange-400">

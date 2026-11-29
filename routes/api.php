@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\ChannelApiController;
+use App\Http\Controllers\Api\SettingApiController;
 use App\Http\Controllers\Api\TicketApiController;
 use App\Http\Controllers\Auth\TokenApiController;
 use Illuminate\Http\Request;
@@ -18,6 +19,9 @@ Route::post('/auth/token', [TokenApiController::class, 'store'])->middleware('th
 Route::delete('/auth/token', [TokenApiController::class, 'destroy'])->middleware('auth:sanctum');
 
 Route::middleware(['api.key'])->group(function () {
+    // Status fitur penilaian pelapor untuk menentukan UI rating di aplikasi mobile.
+    Route::get('/settings/rating', [SettingApiController::class, 'rating'])->middleware('throttle:60,1');
+
     Route::post('/tickets', [TicketApiController::class, 'store'])->middleware('throttle:ticket-store');
     Route::get('/check', [TicketApiController::class, 'check'])->middleware('throttle:ticket-check');
     Route::get('/check/{ticketNumber}', [TicketApiController::class, 'check'])->middleware('throttle:ticket-check')->where('ticketNumber', '.*');

@@ -3,19 +3,20 @@
 namespace App\Http\Controllers\Dashboard;
 
 use App\Actions\RecordSettingUpdateAudit;
+use App\Actions\RedistributeUnassignedReports;
 use App\Enums\AssignmentMode;
+use App\Enums\UserRole;
 use App\Http\Controllers\Concerns\RendersRolePage;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\UpdateAutoCloseSettingsRequest;
 use App\Http\Requests\Settings\UpdateReportSignatureSettingsRequest;
+use App\Jobs\RedistributeUnassignedReportsJob;
 use App\Models\Setting;
 use App\Models\SettingChangeLog;
+use App\Models\User;
 use App\Services\AssignmentModeService;
-use App\Services\RatingSettingService;
-use App\Support\AppSettings;
 use App\Support\DashboardStats;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -67,6 +68,21 @@ class SettingController extends Controller
                         ? 'applied'
                         : ($log->cancelled_at !== null ? 'cancelled' : 'scheduled'),
                 ], $modeService->history()),
+            ],
+            'redistribution' => [
+                'unassigned_count' => app(RedistributeUnassignedReports::class)->eligibleCount(),
+                'operators' => User::query()
+                    ->where('role', UserRole::Operator)
+                    ->orderBy('name')
+                    ->get(['id', 'name', 'is_active', 'is_available'])
+                    ->map(fn (User $operator): array => [
+                        'id' => $operator->id,
+                        'name' => $operator->name,
+                        'is_active' => $operator->is_active,
+                        'is_available' => $operator->is_available,
+                    ])
+                    ->all(),
+                'progress' => Cache::get(RedistributeUnassignedReportsJob::PROGRESS_KEY),
             ],
         ]);
     }
@@ -145,35 +161,6 @@ class SettingController extends Controller
 
         return redirect()->back()->with('flash', [
             'success' => 'Pengaturan penanda tangan laporan berhasil diperbarui!',
-        ]);
-    }
-
-    /**
-     * Tampilkan halaman pengaturan penilaian pelapor.
-     */
-    public function rating(): Response
-    {
-        return Inertia::render('settings/rating/index', [
-            'ratingEnabled' => AppSettings::ratingEnabled(),
-        ]);
-    }
-
-    /**
-     * Perbarui pengaturan penilaian pelapor (hanya admin).
-     */
-    public function updateRating(Request $request): RedirectResponse
-    {
-        $validated = $request->validate([
-            'rating_enabled' => ['required', 'boolean'],
-        ], [
-            'rating_enabled.required' => 'Pengaturan penilaian pelapor wajib diisi.',
-            'rating_enabled.boolean' => 'Pengaturan penilaian pelapor harus bernilai ya atau tidak.',
-        ]);
-
-        RatingSettingService::setRatingEnabled((bool) $validated['rating_enabled'], $request->user());
-
-        return back()->with('flash', [
-            'success' => 'Pengaturan penilaian pelapor berhasil diperbarui!',
         ]);
     }
 

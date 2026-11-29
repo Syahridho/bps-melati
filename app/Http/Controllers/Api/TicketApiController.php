@@ -2,27 +2,22 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\CompleteTicketByReporter;
 use App\Actions\RecordReporterCompletionAudit;
 use App\Actions\ReplyFromReporter;
-use App\Events\InboxUpdated;
-use App\Events\TicketClosedByReporter;
 use App\Events\TicketCreated;
-use App\Events\TicketUpdated;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreTicketRequest;
 use App\Mail\TicketCreatedMail;
 use App\Models\Channel;
 use App\Models\Ticket;
-use App\Models\User;
 use App\Services\TicketAssignmentService;
 use App\Support\AppSettings;
 use App\Support\CacheKeys;
 use App\Support\ProfanityFilter;
-use App\Support\SafeBroadcast;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
@@ -211,6 +206,7 @@ class TicketApiController extends Controller
             'rating' => $ticket->rating,
             'rating_comment' => app(ProfanityFilter::class)->censor($ticket->rating_comment ?? ''),
             'rated_at' => $ticket->rated_at?->toIso8601String(),
+            'rating_enabled' => AppSettings::ratingEnabled(),
             'attachments' => $ticket->attachments->map(fn ($attachment) => [
                 'id' => $attachment->id,
                 'original_name' => $attachment->original_name,
@@ -335,7 +331,7 @@ class TicketApiController extends Controller
      * POST /api/check/{ticketNumber}/complete
      * Pelapor menandai tiket selesai.
      */
-    public function complete(Request $request, string $ticketNumber): JsonResponse
+    public function complete(Request $request, string $ticketNumber, CompleteTicketByReporter $completeTicket): JsonResponse
     {
         $ticketNumber = trim($ticketNumber);
         $ticket = Ticket::where('ticket_number', $ticketNumber)->first();
@@ -348,9 +344,8 @@ class TicketApiController extends Controller
         }
 
         $validated = $request->validate([
-        'access_code' => ['nullable', 'string'],
-            'rating' => ['nullable', 'integer', 'min:1', 'max:5'],
-            'comment' => ['nullable', 'string', 'max:'.$this->ratingCommentMax()],
+            'access_code' => ['nullable', 'string'],
+            ...$completeTicket->ratingRules(),
         ]);
 
         if (blank($ticket->access_code)) {
@@ -364,79 +359,17 @@ class TicketApiController extends Controller
             ], 403);
         }
 
-        $rating = array_key_exists('rating', $validated) && $validated['rating'] !== null && $validated['rating'] !== ''
-            ? (int) $validated['rating']
-            : null;
+        $payload = $completeTicket->ratingPayload(
+            $validated['rating'] ?? null,
+            $validated['comment'] ?? null,
+        );
 
-        $comment = isset($validated['comment']) ? trim((string) $validated['comment']) : null;
-        if ($comment === '') {
-            $comment = null;
-        }
+        $didComplete = $completeTicket->handle($ticket, $payload['rating'], $payload['comment']);
 
-        if (! AppSettings::ratingEnabled()) {
-            $rating = null;
-            $comment = null;
-        }
+        if ($didComplete) {
+            $hasRating = $ticket->rating !== null || filled($ticket->rating_comment);
 
-        $didComplete = false;
-
-        if ($ticket->status !== 'selesai') {
-            $didComplete = DB::transaction(function () use ($ticket, $rating, $comment): bool {
-                $locked = Ticket::query()->lockForUpdate()->find($ticket->id);
-
-                if ($locked === null || $locked->status === 'selesai') {
-                    return false;
-                }
-
-                $completedAt = now();
-
-                $locked->update([
-                    'status' => 'selesai',
-                    'completed_at' => $completedAt,
-                    'closed_reason' => 'reporter',
-                    'rating' => $rating,
-                    'rating_comment' => $comment,
-                    'rated_at' => ($rating !== null || $comment !== null) ? $completedAt : null,
-                ]);
-
-                return true;
-            }, 3);
-
-            if ($didComplete) {
-                $ticket->refresh();
-
-                $context = ['ticket_id' => $ticket->id, 'ticket_number' => $ticket->ticket_number];
-
-                SafeBroadcast::send('InboxUpdated', fn () => InboxUpdated::dispatch($ticket, 'Pelapor'), $context);
-                SafeBroadcast::send('TicketUpdated', fn () => TicketUpdated::dispatch($ticket), $context);
-
-                $operatorUserIds = [];
-                foreach ([$ticket->created_by, $ticket->assigned_to] as $candidateUserId) {
-                    if (! $candidateUserId) {
-                        continue;
-                    }
-                    $candidate = User::find($candidateUserId);
-                    if ($candidate && ($candidate->isOperator() || $candidate->isOperatorTim())) {
-                        $operatorUserIds[] = (int) $candidateUserId;
-                    }
-                }
-                $operatorUserIds = array_values(array_unique($operatorUserIds));
-
-                SafeBroadcast::send('TicketClosedByReporter', fn () => TicketClosedByReporter::dispatch(
-                    ticketId: (int) $ticket->id,
-                    ticketNumber: (string) $ticket->ticket_number,
-                    status: (string) $ticket->status,
-                    rating: $ticket->rating,
-                    ratingComment: $ticket->rating_comment,
-                    ratedAt: $ticket->rated_at?->toIso8601String(),
-                    closedAt: $ticket->completed_at?->toIso8601String(),
-                    operatorUserIds: $operatorUserIds,
-                ), $context);
-
-                $hasRating = $ticket->rating !== null || filled($ticket->rating_comment);
-
-                app(RecordReporterCompletionAudit::class)->handle($ticket, $request, $hasRating);
-            }
+            app(RecordReporterCompletionAudit::class)->handle($ticket, $request, $hasRating);
         }
 
         return response()->json([
@@ -449,35 +382,5 @@ class TicketApiController extends Controller
                 'completed_at' => $ticket->completed_at?->toIso8601String(),
             ],
         ], 200);
-    }
-
-    private function ratingCommentMax(): int
-    {
-        $candidates = [
-            config('ticket.rating_comment_max'),
-            config('ticket.rating_comment_max_length'),
-            config('ticket.rating.comment_max'),
-            config('ticket.rating.comment_max_length'),
-            config('ticket.rating.max_comment_length'),
-            config('rating.comment_max'),
-            config('rating.comment_max_length'),
-            config('rating.max_comment_length'),
-            config('rating.rating_comment_max'),
-            config('tickets.rating_comment_max'),
-            config('tickets.rating_comment_max_length'),
-            config('tickets.rating.comment_max'),
-            config('feedback.rating_comment_max'),
-            config('feedback.comment_max'),
-            config('feedback.comment_max_length'),
-            config('feedback.max_comment_length'),
-        ];
-
-        foreach ($candidates as $value) {
-            if (is_numeric($value) && (int) $value > 0) {
-                return (int) $value;
-            }
-        }
-
-        return 1000;
     }
 }

@@ -324,6 +324,21 @@ class Ticket extends Model
             });
     }
 
+    /**
+     * Laporan aktif yang belum punya PIC dan boleh dibagi massal oleh admin.
+     *
+     * Laporan Input Data (source_app = admin) dikecualikan karena PIC-nya
+     * selalu pembuat tiket; laporan selesai juga tidak perlu dibagi.
+     * Mode penugasan tiket sengaja TIDAK difilter agar laporan lama dari mode
+     * Keroyokan / Ambil Tiket yang masih tanpa PIC ikut terbagi.
+     */
+    public function scopeEligibleForRedistribution(Builder $query): Builder
+    {
+        return $query->whereNull('assigned_to')
+            ->where('status', '!=', 'selesai')
+            ->where('source_app', '!=', 'admin');
+    }
+
     public function scopeApplyTabFilter(Builder $query, string $tab): Builder
     {
         return match ($tab) {

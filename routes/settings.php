@@ -2,14 +2,15 @@
 
 use App\Http\Controllers\Dashboard\NotificationController;
 use App\Http\Controllers\Dashboard\SettingController;
-use App\Http\Controllers\Settings\ApiController;
 use App\Http\Controllers\Settings\AndroidController;
+use App\Http\Controllers\Settings\ApiController;
 use App\Http\Controllers\Settings\AssignmentModeController;
 use App\Http\Controllers\Settings\AuditFlagController;
 use App\Http\Controllers\Settings\AuditLogController;
 use App\Http\Controllers\Settings\ChannelController;
 use App\Http\Controllers\Settings\CommentClassifierController;
 use App\Http\Controllers\Settings\PasswordController;
+use App\Http\Controllers\Settings\RedistributeUnassignedReportsController;
 use App\Http\Controllers\Settings\ReviewController;
 use App\Http\Controllers\Settings\SensorController;
 use App\Http\Controllers\Settings\SummaryWeeklyController;
@@ -42,6 +43,12 @@ Route::middleware(['auth', 'role:admin'])->group(function () {
     Route::post('settings/assignment-mode', [AssignmentModeController::class, 'update'])
         ->name('settings.assignment-mode');
 
+    // Bagi laporan lama yang belum punya PIC ke operator terpilih.
+    Route::post('settings/assignment/redistribute', [RedistributeUnassignedReportsController::class, 'store'])
+        ->name('settings.assignment.redistribute');
+    Route::get('settings/assignment/redistribute/status', [RedistributeUnassignedReportsController::class, 'status'])
+        ->name('settings.assignment.redistribute.status');
+
     // Pengaturan Auto Close & Kadar Pengawasan
     Route::get('settings/auto-close', [SettingController::class, 'autoClose'])->name('settings.auto-close');
     Route::post('settings/auto-close', [SettingController::class, 'updateAutoClose'])->name('settings.auto-close.update');
@@ -50,17 +57,6 @@ Route::middleware(['auth', 'role:admin'])->group(function () {
     Route::get('settings/recap', [SettingController::class, 'recap'])->name('settings.recap');
     Route::post('settings/recap', [SettingController::class, 'updateRecap'])->name('settings.recap.update');
 
-    // Pengaturan Penilaian Pelapor
-    Route::get('settings/rating', [SettingController::class, 'rating'])->name('settings.rating');
-    Route::match(['patch', 'post'], 'settings/rating', [SettingController::class, 'updateRating'])
-        ->name('settings.rating')
-        ->middleware('throttle:30,1');
-    Route::match(['patch', 'post'], 'settings/rating-enabled', [SettingController::class, 'updateRating'])
-        ->name('settings.rating-enabled')
-        ->middleware('throttle:30,1');
-    Route::match(['patch', 'post'], 'settings/rating/toggle', [SettingController::class, 'updateRating'])
-        ->name('settings.rating.toggle')
-        ->middleware('throttle:30,1');
     Route::get('settings/api', [ApiController::class, 'index'])->name('settings.api');
     Route::resource('settings/sumber-kanal', ChannelController::class)
         ->parameters(['sumber-kanal' => 'channel'])
@@ -92,6 +88,7 @@ Route::middleware(['auth', 'role:admin'])->group(function () {
     Route::patch('settings/sensors/{censoredWord}/toggle', [SensorController::class, 'toggle'])->name('settings.sensors.toggle');
     Route::delete('settings/sensors/{censoredWord}', [SensorController::class, 'destroy'])->name('settings.sensors.destroy');
     Route::patch('settings/notification/dashboard-live', [NotificationController::class, 'updateDashboardLive'])->name('settings.notification.dashboard-live');
+    Route::patch('settings/notification/rating', [NotificationController::class, 'updateRating'])->name('settings.notification.rating')->middleware('throttle:30,1');
 });
 
 Route::middleware(['auth', 'role:admin'])->group(function () {

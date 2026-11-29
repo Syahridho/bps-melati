@@ -69,8 +69,42 @@ export interface SettingPageProps extends SharedData {
     };
 }
 
+export type RedistributionState = 'idle' | 'queued' | 'running' | 'completed' | 'failed';
+
+export interface RedistributionOperator {
+    id: number;
+    name: string;
+    is_active: boolean;
+    is_available: boolean;
+}
+
+export interface RedistributionOperatorResult {
+    id: number;
+    name: string;
+    count: number;
+}
+
+export interface RedistributionProgress {
+    state: RedistributionState;
+    total: number | null;
+    processed: number;
+    assigned: number;
+    per_operator: RedistributionOperatorResult[];
+    started_at: string | null;
+    finished_at: string | null;
+    message: string | null;
+    unassigned_count?: number;
+}
+
+export interface RedistributionSettings {
+    unassigned_count: number;
+    operators: RedistributionOperator[];
+    progress: RedistributionProgress | null;
+}
+
 export interface AssignmentSettingPageProps extends SharedData {
     assignmentMode: AssignmentModeSettings;
+    redistribution: RedistributionSettings;
 }
 
 export interface AutoCloseSettingPageProps extends SharedData {
@@ -97,6 +131,8 @@ export interface RatingSettingPageProps extends SharedData {
 export interface NotificationSettingsPageProps extends SharedData {
     dashboardLiveEnabled: boolean;
     canManageGlobal: boolean;
+    ratingEnabled?: boolean;
+    rating_enabled?: boolean;
 }
 
 export type SetSettingField = <K extends keyof SettingValues>(field: K, value: SettingValues[K]) => void;

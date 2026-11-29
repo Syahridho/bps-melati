@@ -17,6 +17,8 @@ class TicketAssignmentLog extends Model
 
     public const ACTION_CREATOR_ASSIGNED = 'creator_assigned';
 
+    public const ACTION_REDISTRIBUTED = 'redistributed';
+
     protected $fillable = [
         'ticket_id',
         'from_user_id',
@@ -54,6 +56,7 @@ class TicketAssignmentLog extends Model
             self::ACTION_REASSIGNED => 'PIC diubah',
             self::ACTION_RELEASED => 'PIC dilepas',
             self::ACTION_CREATOR_ASSIGNED => 'Ditugaskan ke pembuat (Input Data)',
+            self::ACTION_REDISTRIBUTED => 'Dibagi massal oleh admin',
             default => $this->action,
         };
     }

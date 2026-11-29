@@ -66,7 +66,7 @@ export function responseTypeLabel(type: string): string {
         case 'respon_substantif':
             return 'Respon Petugas';
         case 'balasan_pelapor':
-            return 'Balasan Pelapor';
+            return 'Pelapor';
         default:
             return type;
     }

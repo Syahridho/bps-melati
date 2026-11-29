@@ -23,8 +23,7 @@ test('old settings application route redirects to penugasan', function () {
 test('guest cannot access settings routes', function () {
     get(route('settings.assignment'))->assertRedirect(route('login'));
     get(route('settings.auto-close'))->assertRedirect(route('login'));
-    get(route('settings.rating'))->assertRedirect(route('login'));
-    get(route('settings.rating'))->assertRedirect(route('login'));
+    get('/settings/rating')->assertNotFound();
 });
 
 test('operator cannot access application settings pages', function () {
@@ -39,12 +38,8 @@ test('operator cannot access application settings pages', function () {
         ->assertForbidden();
 
     actingAs($operator)
-        ->get(route('settings.rating'))
-        ->assertForbidden();
-
-    actingAs($operator)
-        ->get(route('settings.rating'))
-        ->assertForbidden();
+        ->get('/settings/rating')
+        ->assertNotFound();
 });
 
 test('admin can access penugasan page', function () {
@@ -168,23 +163,28 @@ test('admin cannot update laporan with string exceeding 255 chars', function () 
         ->assertJsonValidationErrors('nama_penanda_tangan');
 });
 
-test('admin can access penilaian page', function () {
+test('old settings/rating url returns 404', function () {
     $admin = User::factory()->create(['role' => 'admin']);
 
-    actingAs($admin)
-        ->get(route('settings.rating'))
-        ->assertOk()
-        ->assertInertia(fn (Assert $page) => $page
-            ->component('settings/rating/index')
-            ->has('ratingEnabled')
-        );
+    actingAs($admin)->get('/settings/rating')->assertNotFound();
+    actingAs($admin)->patch('/settings/rating', ['rating_enabled' => true])->assertNotFound();
 });
 
-test('admin can update rating setting and record audit log', function () {
+test('admin can update rating setting via notification page and record audit log', function () {
     $admin = User::factory()->create(['role' => 'admin']);
+    Setting::set('rating_enabled', '0');
 
     actingAs($admin)
-        ->patch(route('settings.application.rating'), [
+        ->get(route('settings.notification'))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('settings/notification/index')
+            ->has('ratingEnabled')
+            ->where('ratingEnabled', false)
+        );
+
+    actingAs($admin)
+        ->patch(route('settings.notification.rating'), [
             'rating_enabled' => true,
         ])
         ->assertRedirect();
@@ -195,4 +195,25 @@ test('admin can update rating setting and record audit log', function () {
     expect($log)->not->toBeNull()
         ->and($log->meta['key'])->toBe('rating_enabled')
         ->and($log->meta['new_value'])->toBe('1');
+});
+
+test('operator cannot update rating setting', function () {
+    $operator = User::factory()->create(['role' => 'operator']);
+
+    actingAs($operator)
+        ->patch(route('settings.notification.rating'), ['rating_enabled' => true])
+        ->assertForbidden();
+});
+
+test('operator does not receive rating_enabled prop on notification page', function () {
+    $operator = User::factory()->create(['role' => 'operator']);
+
+    actingAs($operator)
+        ->get(route('settings.notification'))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('settings/notification/index')
+            ->missing('ratingEnabled')
+            ->missing('rating_enabled')
+        );
 });
