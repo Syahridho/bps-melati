@@ -28,7 +28,7 @@ export default function SettingsLayout({
                       icon: null,
                   },
                   {
-                      title: 'Auto Close',
+                      title: 'Batas Waktu Otomatis',
                       url: '/settings/auto-close',
                       icon: null,
                   },
