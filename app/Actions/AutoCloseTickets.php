@@ -4,11 +4,14 @@ namespace App\Actions;
 
 use App\Models\Setting;
 use App\Models\Ticket;
+use App\Services\AuditLogger;
 use App\Services\TicketCacheInvalidator;
+use App\Support\AppSettings;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -29,6 +32,10 @@ use Throwable;
 class AutoCloseTickets
 {
     public const CLOSED_REASON = 'auto_close';
+
+    public const RATING_SOURCE_AUTO = 'auto';
+
+    public const RATING_SOURCE_REPORTER = 'reporter';
 
     /**
      * Klasifikasi => key pengaturan.
@@ -227,6 +234,10 @@ class AutoCloseTickets
     /**
      * Tutup satu tiket di dalam transaksi + row lock, dengan pengecekan ulang
      * kondisi (pelapor bisa saja baru saja membalas).
+     *
+     * Status selesai dan rating otomatis (5 bintang, komentar NULL, asal
+     * 'auto') disimpan dalam transaksi yang sama: bila salah satu gagal,
+     * keduanya dibatalkan.
      */
     public function closeOne(int $ticketId, int $days): bool
     {
@@ -254,12 +265,18 @@ class AutoCloseTickets
                     return false;
                 }
 
+                $completedAt = now();
+
+                // Jangan menimpa rating yang sudah diberikan pelapor sebelum
+                // tiket ditutup otomatis.
+                $applyRating = $this->shouldApplyAutoRating() && $ticket->rating === null;
+
                 $ticket->responses()->create([
                     'user_id' => null,
                     'type' => 'respon_substantif',
                     'is_system' => true,
                     'message' => self::systemMessage($days),
-                    'sent_at' => now(),
+                    'sent_at' => $completedAt,
                 ]);
 
                 $updated = Ticket::query()
@@ -267,15 +284,24 @@ class AutoCloseTickets
                     ->whereIn('status', self::CANDIDATE_STATUSES)
                     ->update([
                         'status' => 'selesai',
-                        'completed_at' => now(),
+                        'completed_at' => $completedAt,
                         'closed_reason' => self::CLOSED_REASON,
                     ]);
 
-                return $updated === 1;
+                if ($updated !== 1) {
+                    return false;
+                }
+
+                if ($applyRating) {
+                    $this->saveAutoRating((int) $ticket->id, $completedAt);
+                }
+
+                return true;
             }, 3);
 
             if ($closed) {
                 $ticket = Ticket::query()->find($ticketId);
+                $this->recordAutoCloseAudit($ticket);
                 app(TicketCacheInvalidator::class)->invalidateTicket($ticket);
             }
 
@@ -290,6 +316,63 @@ class AutoCloseTickets
 
             return false;
         }
+    }
+
+    /**
+     * Rating otomatis hanya diberikan bila fitur Penilaian Pelapor aktif,
+     * kecuali config memaksa rating walau fitur OFF.
+     */
+    public function shouldApplyAutoRating(): bool
+    {
+        return AppSettings::ratingEnabled()
+            || (bool) config('auto_close.rating_ignores_toggle', false);
+    }
+
+    /**
+     * Simpan rating 5 otomatis. Kondisi whereNull('rating') melindungi dari
+     * balapan dengan rating pelapor yang masuk bersamaan.
+     */
+    protected function saveAutoRating(int $ticketId, Carbon $ratedAt): void
+    {
+        $updated = Ticket::query()
+            ->whereKey($ticketId)
+            ->whereNull('rating')
+            ->update([
+                'rating' => (int) config('auto_close.rating', 5),
+                'rating_comment' => null,
+                'rated_at' => $ratedAt,
+                'rating_source' => self::RATING_SOURCE_AUTO,
+            ]);
+
+        if ($updated !== 1) {
+            throw new RuntimeException('Rating otomatis gagal disimpan untuk tiket '.$ticketId.'.');
+        }
+    }
+
+    /**
+     * Catat penutupan otomatis pada audit log, termasuk info rating otomatis.
+     * Komentar rating sengaja tidak pernah dicatat.
+     */
+    protected function recordAutoCloseAudit(?Ticket $ticket): void
+    {
+        if ($ticket === null) {
+            return;
+        }
+
+        $ratingApplied = $ticket->rating_source === self::RATING_SOURCE_AUTO;
+
+        AuditLogger::log(
+            eventType: 'ticket.auto_closed',
+            category: 'ticket',
+            ticket: $ticket,
+            meta: [
+                'closed_reason' => self::CLOSED_REASON,
+                'auto_rating_applied' => $ratingApplied,
+                'rating' => $ratingApplied ? $ticket->rating : null,
+                'rating_source' => $ratingApplied ? self::RATING_SOURCE_AUTO : null,
+            ],
+            severity: 'notice',
+        );
     }
 
     /**

@@ -89,6 +89,7 @@ export interface ShowProps extends SharedData {
         closed_reason: ClosedReason | null;
         auto_close_at: string | null;
         rating: number | null;
+        rating_source?: 'reporter' | 'auto' | null;
         rating_comment: string | null;
         rating_comment_original?: string | null;
         has_any_profanity?: boolean;

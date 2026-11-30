@@ -127,6 +127,7 @@ export interface InputDataTicketDetail {
     completed_at: string | null;
     closed_reason: 'reporter' | 'staff' | 'auto_close' | null;
     rating?: number | null;
+    rating_source?: 'reporter' | 'auto' | null;
     rating_comment?: string | null;
     rating_comment_original?: string | null;
     rated_at?: string | null;

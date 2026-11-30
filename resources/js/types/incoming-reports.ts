@@ -213,6 +213,7 @@ export interface TicketDetail {
     completed_at: string | null;
     closed_reason: ClosedReason | null;
     rating?: number | null;
+    rating_source?: 'reporter' | 'auto' | null;
     rating_comment?: string | null;
     rating_comment_original?: string | null;
     rated_at?: string | null;

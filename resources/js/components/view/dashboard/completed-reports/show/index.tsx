@@ -80,6 +80,8 @@ export default function ShowCompletedReportsView() {
 
                 <ReporterRatingCard
                     rating={detailData.rating}
+                    source={detailData.rating_source}
+                    showSource={auth.user.role === 'admin'}
                     ratedAt={detailData.rated_at}
                     comment={showOriginal ? detailData.rating_comment_original : detailData.rating_comment}
                 />

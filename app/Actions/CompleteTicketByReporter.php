@@ -94,6 +94,7 @@ class CompleteTicketByReporter
                 'rating' => $rating,
                 'rating_comment' => $comment,
                 'rated_at' => ($rating !== null || $comment !== null) ? $completedAt : null,
+                'rating_source' => $rating !== null ? AutoCloseTickets::RATING_SOURCE_REPORTER : null,
             ]);
 
             return true;

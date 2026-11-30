@@ -50,7 +50,9 @@ class CheckTicketController extends Controller
                     $t->forceFill(['access_code' => Str::random(32)])->saveQuietly();
                 }
 
-                $t->checkAndAutoClose();
+                if ($t->checkAndAutoClose()) {
+                    $t->refresh();
+                }
 
                 return [
                     'id' => $t->id,

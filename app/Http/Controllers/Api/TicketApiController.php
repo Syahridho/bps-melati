@@ -186,7 +186,9 @@ class TicketApiController extends Controller
             ], 404);
         }
 
-        $ticket->checkAndAutoClose();
+        if ($ticket->checkAndAutoClose()) {
+            $ticket->refresh();
+        }
 
         $filter = app(ProfanityFilter::class);
 

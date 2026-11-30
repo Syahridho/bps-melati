@@ -57,6 +57,7 @@ class Ticket extends Model
         'rating',
         'rating_comment',
         'rated_at',
+        'rating_source',
     ];
 
     protected function casts(): array

@@ -113,6 +113,7 @@ abstract class Controller
             'rating' => $ticket->rating,
             'rating_comment' => $ticket->rating_comment,
             'rated_at' => $ticket->rated_at?->toIso8601String(),
+            'rating_source' => $ticket->rating_source,
             'is_pengawasan' => (bool) $ticket->is_pengawasan,
             'pengawasan_at' => $ticket->pengawasan_at?->toIso8601String(),
             'pengawasan_by_name' => $ticket->pengawasanBy?->name,
