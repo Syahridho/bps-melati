@@ -78,6 +78,9 @@ Route::middleware(['auth', 'role:admin'])->group(function () {
         ->middleware('throttle:30,1');
     Route::post('settings/comment-classifier/test', [CommentClassifierController::class, 'test'])->name('settings.comment-classifier.test')
         ->middleware('throttle:30,1');
+    Route::post('settings/comment-classifier/import', [CommentClassifierController::class, 'import'])->name('settings.comment-classifier.import')
+        ->middleware('throttle:30,1');
+    Route::get('settings/comment-classifier/import/status', [CommentClassifierController::class, 'importStatus'])->name('settings.comment-classifier.import-status');
     // Alias nama rute
     Route::get('settings/comment-classification', [CommentClassifierController::class, 'index'])->name('settings.comment-classification.index');
     Route::post('settings/comment-classification', [CommentClassifierController::class, 'update'])->name('settings.comment-classification.update')->middleware('throttle:30,1');

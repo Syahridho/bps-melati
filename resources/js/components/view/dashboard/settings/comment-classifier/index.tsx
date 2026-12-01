@@ -1,4 +1,5 @@
 import InputError from '@/components/atoms/input-error';
+import { SocialImportCard } from '@/components/organisms/settings/social-import-card';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -8,6 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import AppLayout from '@/layouts/app-layout';
 import SettingsLayout from '@/layouts/settings/layout';
 import { type BreadcrumbItem } from '@/types';
+import { type SocialImportStatusMap } from '@/types/settings';
 import type { FormDataConvertible } from '@inertiajs/core';
 import { Head, router, usePage } from '@inertiajs/react';
 import { LoaderCircle } from 'lucide-react';
@@ -39,7 +41,11 @@ const toList = (v: unknown): string[] => {
 };
 
 export default function CommentClassifierSettingsView() {
-    const { rules: rawRules, errors } = usePage<{ rules?: CommentClassifierRules; errors?: Record<string, string> }>().props;
+    const {
+        rules: rawRules,
+        errors,
+        importStatuses,
+    } = usePage<{ rules?: CommentClassifierRules; errors?: Record<string, string>; importStatuses?: Partial<SocialImportStatusMap> | null }>().props;
     const rules = rawRules;
     const [minLength, setMinLength] = useState(rules?.min_length ?? 10);
     const [minWords, setMinWords] = useState(rules?.min_words ?? 3);
@@ -75,8 +81,7 @@ export default function CommentClassifierSettingsView() {
 
     const breadcrumbs: BreadcrumbItem[] = [{ title: 'Klasifikasi Komentar', href: route('settings.comment-classifier.index') }];
 
-    const fieldError = (key: string): string | undefined =>
-        errors?.[key] ?? Object.entries(errors ?? {}).find(([k]) => k.startsWith(`${key}.`))?.[1];
+    const fieldError = (key: string): string | undefined => errors?.[key] ?? Object.entries(errors ?? {}).find(([k]) => k.startsWith(`${key}.`))?.[1];
 
     const splitList = (v: string) =>
         v
@@ -212,6 +217,7 @@ export default function CommentClassifierSettingsView() {
             <Head title="Klasifikasi Komentar" />
             <SettingsLayout title="Klasifikasi Komentar" description="Atur kata kunci klasifikasi komentar media sosial.">
                 <div className="space-y-6">
+                    <SocialImportCard initialStatuses={importStatuses} />
                     <Card>
                         <CardHeader>
                             <CardTitle className="text-lg font-semibold">Aturan</CardTitle>

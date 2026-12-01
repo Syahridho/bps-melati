@@ -137,6 +137,24 @@ export interface NotificationSettingsPageProps extends SharedData {
 
 export type SetSettingField = <K extends keyof SettingValues>(field: K, value: SettingValues[K]) => void;
 
+// Impor Komentar Media Sosial
+export type SocialPlatform = 'youtube' | 'facebook' | 'instagram';
+export type SocialImportState = 'idle' | 'running' | 'success' | 'failed';
+
+export interface SocialImportStatus {
+    platform: SocialPlatform;
+    status: SocialImportState;
+    started_at: string | null;
+    finished_at: string | null;
+    fetched: number;
+    created: number;
+    skipped: number;
+    skipped_reasons: Record<string, number>;
+    error_message: string | null;
+}
+
+export type SocialImportStatusMap = Record<SocialPlatform, SocialImportStatus>;
+
 // API
 export interface ApiSettingsProps {
     baseUrl: string;

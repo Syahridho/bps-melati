@@ -4,12 +4,14 @@ namespace App\Http\Controllers\Settings;
 
 use App\Actions\RecordSettingUpdateAudit;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Settings\RunSocialImportRequest;
 use App\Http\Requests\Settings\UpdateCommentClassifierRequest;
-use App\Models\Setting;
-use App\Models\User;
+use App\Jobs\RunSocialImportJob;
+use App\Models\CommentImportRun;
 use App\Services\AuditLogger;
 use App\Services\Social\CommentClassifier;
 use App\Services\Social\RuleRepository;
+use App\Services\Social\SocialCommentImporter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -19,9 +21,7 @@ use Inertia\Response;
 
 class CommentClassifierController extends Controller
 {
-    public function __construct(private RuleRepository $repository)
-    {
-    }
+    public function __construct(private RuleRepository $repository) {}
 
     public function index(): Response
     {
@@ -29,6 +29,7 @@ class CommentClassifierController extends Controller
 
         return Inertia::render('settings/comment-classifier/index', [
             'rules' => $rules,
+            'importStatuses' => $this->allPlatformStatuses(),
         ]);
     }
 
@@ -122,6 +123,107 @@ class CommentClassifierController extends Controller
             'alasan' => $result['alasan'],
             'teks_normal' => $result['teks_normal'],
         ]);
+    }
+
+    public function import(RunSocialImportRequest $request): JsonResponse
+    {
+        $platform = $request->validated('platform');
+        $platforms = $platform === 'all' ? ['youtube', 'facebook', 'instagram'] : [$platform];
+
+        $dispatched = [];
+        $locked = [];
+
+        foreach ($platforms as $p) {
+            if ($this->isPlatformLocked($p)) {
+                $locked[] = $p;
+
+                continue;
+            }
+
+            CommentImportRun::create([
+                'platform' => $p,
+                'status' => 'running',
+                'started_at' => now(),
+                'triggered_by' => 'user:'.$request->user()?->id,
+                'user_id' => $request->user()?->id,
+            ]);
+
+            RunSocialImportJob::dispatch($p, $request->user()?->id);
+            $dispatched[] = $p;
+        }
+
+        if ($dispatched === []) {
+            $label = $platform === 'all' ? 'semua platform' : $this->platformLabel($platform);
+
+            return response()->json([
+                'message' => "Impor {$label} sedang berjalan.",
+                'locked' => $locked,
+            ], 409);
+        }
+
+        AuditLogger::log(
+            eventType: 'social_import.triggered',
+            category: 'setting',
+            actor: $request->user(),
+            meta: [
+                'platform' => $platform,
+                'dispatched' => $dispatched,
+                'locked' => $locked,
+            ],
+            severity: 'info',
+        );
+
+        return response()->json([
+            'message' => 'Impor komentar dijadwalkan.',
+            'dispatched' => $dispatched,
+            'locked' => $locked,
+            'statuses' => $this->allPlatformStatuses(),
+        ]);
+    }
+
+    public function importStatus(): JsonResponse
+    {
+        return response()->json([
+            'statuses' => $this->allPlatformStatuses(),
+        ]);
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    private function allPlatformStatuses(): array
+    {
+        return [
+            'youtube' => CommentImportRun::statusPayloadFor('youtube'),
+            'facebook' => CommentImportRun::statusPayloadFor('facebook'),
+            'instagram' => CommentImportRun::statusPayloadFor('instagram'),
+        ];
+    }
+
+    private function isPlatformLocked(string $platform): bool
+    {
+        $lock = Cache::lock(SocialCommentImporter::lockKey($platform), 1);
+        if (! $lock->get()) {
+            return true;
+        }
+        $lock->release();
+
+        $latest = CommentImportRun::query()
+            ->where('platform', $platform)
+            ->latest('id')
+            ->first();
+
+        return $latest !== null && $latest->status === 'running' && ! $latest->isStaleRunning();
+    }
+
+    private function platformLabel(string $platform): string
+    {
+        return match ($platform) {
+            'youtube' => 'YouTube',
+            'facebook' => 'Facebook',
+            'instagram' => 'Instagram',
+            default => ucfirst($platform),
+        };
     }
 
     /**
