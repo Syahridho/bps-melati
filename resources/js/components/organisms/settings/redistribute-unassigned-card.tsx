@@ -5,7 +5,6 @@ import {
     AlertDialogContent,
     AlertDialogDescription,
     AlertDialogFooter,
-    AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -327,24 +326,41 @@ export function RedistributeUnassignedCard({ redistribution }: RedistributeUnass
             </Dialog>
 
             <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <div className="flex items-center gap-2">
-                            <TriangleAlert className="size-5 text-amber-500" />
-                            <AlertDialogTitle>Bagikan laporan sekarang?</AlertDialogTitle>
+                <AlertDialogContent className="sm:max-w-md">
+                    <div className="flex flex-col items-center gap-4 text-center">
+                        <div className="flex size-12 items-center justify-center rounded-full bg-amber-500/15">
+                            <TriangleAlert className="size-6 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                         </div>
+
+                        <AlertDialogTitle className="text-lg font-semibold">Bagikan laporan sekarang?</AlertDialogTitle>
+
                         <AlertDialogDescription asChild>
-                            <div className="space-y-2 text-sm">
-                                <p>
-                                    {formatNumber(unassignedCount)} laporan tanpa PIC akan dibagikan bergiliran ke {selectedIds.length} operator
-                                    terpilih.
+                            <div className="w-full space-y-3 text-sm">
+                                <div className="bg-muted/60 grid grid-cols-2 divide-x rounded-lg border py-3">
+                                    <div className="px-4">
+                                        <p className="text-foreground text-2xl leading-none font-semibold">{formatNumber(unassignedCount)}</p>
+                                        <p className="text-muted-foreground mt-1.5 text-xs">laporan tanpa PIC</p>
+                                    </div>
+                                    <div className="px-4">
+                                        <p className="text-foreground text-2xl leading-none font-semibold">{selectedIds.length}</p>
+                                        <p className="text-muted-foreground mt-1.5 text-xs">operator terpilih</p>
+                                    </div>
+                                </div>
+
+                                <p className="text-foreground">
+                                    Laporan akan dibagikan <span className="font-medium">bergiliran</span> ke operator terpilih.
                                 </p>
-                                <p>PIC yang sudah ada dan laporan selesai tidak akan berubah. Tindakan ini tercatat di Audit Log.</p>
+                                <p className="text-muted-foreground">
+                                    PIC yang sudah ada dan laporan selesai tidak akan berubah. Tindakan ini tercatat di Audit Log.
+                                </p>
                             </div>
                         </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel disabled={form.processing}>Batal</AlertDialogCancel>
+                    </div>
+
+                    <AlertDialogFooter className="mt-2 grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+                        <AlertDialogCancel disabled={form.processing} className="mt-0">
+                            Batal
+                        </AlertDialogCancel>
                         <AlertDialogAction
                             onClick={(event) => {
                                 event.preventDefault();
@@ -354,7 +370,7 @@ export function RedistributeUnassignedCard({ redistribution }: RedistributeUnass
                             className="gap-2"
                         >
                             {form.processing ? <LoaderCircle className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
-                            Ya, Bagi Sekarang
+                            {form.processing ? 'Membagikan…' : 'Ya, Bagi Sekarang'}
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
