@@ -17,8 +17,17 @@ export interface EmailStatusEvent {
     email_error?: string | null;
 }
 
-function isEmailStatusEvent(event: TicketBroadcastEvent | EmailStatusEvent): event is EmailStatusEvent {
+export interface SocialStatusEvent {
+    response_id: number;
+    social_delivery: NonNullable<TicketResponseItem['social_delivery']>;
+}
+
+function isEmailStatusEvent(event: TicketBroadcastEvent | EmailStatusEvent | SocialStatusEvent): event is EmailStatusEvent {
     return 'response_id' in event && 'email_status' in event;
+}
+
+function isSocialStatusEvent(event: TicketBroadcastEvent | EmailStatusEvent | SocialStatusEvent): event is SocialStatusEvent {
+    return 'response_id' in event && 'social_delivery' in event;
 }
 
 export interface UseTicketRealtimeOptions {
@@ -29,6 +38,7 @@ export interface UseTicketRealtimeOptions {
     currentUserName: string;
     onResponse: (response: TicketResponseItem) => void;
     onEmailStatusUpdate?: (event: EmailStatusEvent) => void;
+    onSocialStatusUpdate?: (event: SocialStatusEvent) => void;
     onStatusChange: (status: TicketBroadcastEvent['status'], version: number) => void;
     onCompleted?: (completedAt?: string | null, rating?: number | null) => void;
 }
@@ -68,6 +78,7 @@ export function useTicketRealtime({
     currentUserName,
     onResponse,
     onEmailStatusUpdate,
+    onSocialStatusUpdate,
     onStatusChange,
     onCompleted,
 }: UseTicketRealtimeOptions): UseTicketRealtimeResult {
@@ -77,20 +88,25 @@ export function useTicketRealtime({
     const [version, setVersion] = useState(initialVersion);
 
     // Callback disimpan di ref agar event Echo tidak perlu re-subscribe tiap render.
-    const handlers = useRef({ onResponse, onEmailStatusUpdate, onStatusChange, onCompleted });
-    handlers.current = { onResponse, onEmailStatusUpdate, onStatusChange, onCompleted };
+    const handlers = useRef({ onResponse, onEmailStatusUpdate, onSocialStatusUpdate, onStatusChange, onCompleted });
+    handlers.current = { onResponse, onEmailStatusUpdate, onSocialStatusUpdate, onStatusChange, onCompleted };
 
     // Satu balasan di-broadcast dua kali di kanal presence: `.ticket.updated`
     // dan `.ticket.response.created` membawa response yang sama. Efek samping
     // (toast, scroll otomatis, sorotan) harus jalan sekali saja per balasan.
     const seenResponseIds = useRef(new Set<number>());
 
-    const { channel } = useEchoPresence<TicketBroadcastEvent | EmailStatusEvent>(
+    const { channel } = useEchoPresence<TicketBroadcastEvent | EmailStatusEvent | SocialStatusEvent>(
         `ticket.${ticketId}`,
-        ['.ticket.response.created', '.ticket.updated', '.ticket.response.email-status-updated'],
+        ['.ticket.response.created', '.ticket.updated', '.ticket.response.email-status-updated', '.ticket.response.social-status-updated'],
         (event) => {
             if (isEmailStatusEvent(event)) {
                 handlers.current.onEmailStatusUpdate?.(event);
+                return;
+            }
+
+            if (isSocialStatusEvent(event)) {
+                handlers.current.onSocialStatusUpdate?.(event);
                 return;
             }
 

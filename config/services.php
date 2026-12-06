@@ -45,11 +45,18 @@ return [
         'ig_user_id' => env('META_IG_USER_ID'),
         'page_token' => env('META_PAGE_TOKEN'),
         'ig_username' => env('META_IG_USERNAME'),
+        'graph_version' => env('META_GRAPH_VERSION', 'v19.0'),
     ],
 
     'social_import' => [
         'enabled' => env('SOCIAL_IMPORT_ENABLED', true),
         'default_classification' => env('SOCIAL_IMPORT_DEFAULT_CLASSIFICATION', 'pengaduan'),
+        'reply' => [
+            'enabled' => env('SOCIAL_REPLY_ENABLED', true),
+            'tries' => (int) env('SOCIAL_REPLY_TRIES', 4),
+            'backoff' => [30, 120, 300],
+            'timeout' => (int) env('SOCIAL_REPLY_TIMEOUT', 20),
+        ],
     ],
 
 ];

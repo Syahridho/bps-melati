@@ -5,7 +5,16 @@ import { SharedData } from '.';
 
 export type ClassificationType = 'pengaduan' | 'aspirasi' | 'permintaan_informasi';
 export type StatusType = 'baru' | 'respon_awal' | 'respon_substantif' | 'selesai';
-export type FilterTab = 'semua' | 'pengaduan' | 'aspirasi' | 'permintaan' | 'respon_awal' | 'respon_substantif' | 'berkadar_pengawasan' | 'ditandai' | 'selesai';
+export type FilterTab =
+    | 'semua'
+    | 'pengaduan'
+    | 'aspirasi'
+    | 'permintaan'
+    | 'respon_awal'
+    | 'respon_substantif'
+    | 'berkadar_pengawasan'
+    | 'ditandai'
+    | 'selesai';
 export type ResponseType = 'respon_awal' | 'respon_substantif';
 
 export interface TicketItem {
@@ -95,6 +104,16 @@ export interface InputDataResponseItem {
     email_sent_at?: string | null;
     email_failed_at?: string | null;
     email_error?: string | null;
+    social_delivery?: {
+        id: number;
+        platform: 'instagram' | 'facebook' | 'youtube' | string;
+        status: 'pending' | 'sent' | 'failed' | 'skipped' | string;
+        platform_reply_id?: string | null;
+        last_error_code?: string | null;
+        last_error_message?: string | null;
+        sent_at?: string | null;
+        attempts?: number;
+    } | null;
     attachments: InputDataAttachment[];
     has_profanity?: boolean;
 }

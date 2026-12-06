@@ -3,13 +3,16 @@
 namespace App\Actions;
 
 use App\Enums\EmailStatus;
+use App\Enums\SocialReplyStatus;
 use App\Enums\UserRole;
 use App\Events\InboxUpdated;
 use App\Events\TicketResponseCreated;
 use App\Events\TicketUpdated;
 use App\Exceptions\TicketAlreadyCompletedException;
 use App\Exceptions\TicketAlreadyRespondedException;
+use App\Jobs\SendSocialReplyJob;
 use App\Jobs\SendTicketResponseNotification;
+use App\Models\SocialReplyDelivery;
 use App\Models\Ticket;
 use App\Models\TicketResponse;
 use App\Models\User;
@@ -168,9 +171,9 @@ class ReplyToTicket
     /**
      * Efek samping yang harus berjalan setelah transaksi benar-benar commit.
      */
-    public function afterCommit(Ticket $ticket, TicketResponse $response, User $actor): void
+    public function afterCommit(Ticket $ticket, TicketResponse $response, User $actor, bool $sendToSocial = true): void
     {
-        $ticket = $ticket->fresh() ?? $ticket;
+        $ticket = $ticket->fresh(['channel']) ?? $ticket;
         $response->loadMissing(['user', 'attachments']);
 
         AuditLogger::log(
@@ -196,6 +199,24 @@ class ReplyToTicket
 
         // Notifikasi ke pelapor: antrean terpisah, idempoten, tidak membatalkan balasan.
         SendTicketResponseNotification::dispatch($response)->afterCommit();
+
+        // Kirim balasan ke media sosial asal tiket bila opsi aktif dan tiket berasal dari sosmed.
+        $socialPlatform = $ticket->socialPlatform();
+        if ($sendToSocial && $socialPlatform !== null && filled($ticket->external_id) && config('services.social_import.reply.enabled', true)) {
+            $delivery = SocialReplyDelivery::firstOrCreate(
+                [
+                    'ticket_response_id' => $response->id,
+                    'platform' => $socialPlatform,
+                ],
+                [
+                    'status' => SocialReplyStatus::Pending,
+                    'target_external_id' => (string) $ticket->external_id,
+                    'attempts' => 0,
+                ],
+            );
+
+            SendSocialReplyJob::dispatch($delivery->id)->afterCommit();
+        }
 
         // Broadcast ke kanal publik ticket (halaman /check pelapor) dan kanal staff.
         // Balasan sudah tersimpan dan tidak boleh gagal gara-gara broadcaster.

@@ -9,6 +9,17 @@ export interface TicketAttachmentItem {
     url: string;
 }
 
+export interface SocialDeliveryInfo {
+    id: number;
+    platform: 'instagram' | 'facebook' | 'youtube' | string;
+    status: 'pending' | 'sent' | 'failed' | 'skipped' | string;
+    platform_reply_id?: string | null;
+    last_error_code?: string | null;
+    last_error_message?: string | null;
+    sent_at?: string | null;
+    attempts?: number;
+}
+
 export interface TicketResponseEntry {
     id: number;
     type: string;
@@ -23,6 +34,7 @@ export interface TicketResponseEntry {
     email_sent_at?: string | null;
     email_failed_at?: string | null;
     email_error?: string | null;
+    social_delivery?: SocialDeliveryInfo | null;
     attachments: TicketAttachmentItem[];
     has_profanity?: boolean;
 }

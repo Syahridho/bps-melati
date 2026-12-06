@@ -86,6 +86,21 @@ class User extends Authenticatable
         return $this->hasMany(AuthLog::class);
     }
 
+    public function dutySchedules(): HasMany
+    {
+        return $this->hasMany(DutySchedule::class);
+    }
+
+    public function leaveRequests(): HasMany
+    {
+        return $this->hasMany(LeaveRequest::class);
+    }
+
+    public function operatorLoginLogs(): HasMany
+    {
+        return $this->hasMany(OperatorLoginLog::class);
+    }
+
     public function isAdmin(): bool
     {
         return $this->role === UserRole::Admin;

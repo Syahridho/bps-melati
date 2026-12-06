@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Enums\EmailStatus;
+use App\Enums\SocialReplyStatus;
 use App\Models\Ticket;
 use App\Models\TicketResponse;
 use Illuminate\Support\Facades\Storage;
@@ -30,7 +31,7 @@ class TicketResponsePayload
      */
     public static function from(TicketResponse $response, Ticket $ticket, ?ProfanityFilter $filter = null, bool $includeOriginal = false): array
     {
-        $response->loadMissing(['user', 'attachments']);
+        $response->loadMissing(['user', 'attachments', 'socialDelivery']);
 
         $isSystem = (bool) $response->is_system;
         $isReporter = $isSystem || $response->user_id === null || $response->type === 'balasan_pelapor';
@@ -48,6 +49,11 @@ class TicketResponsePayload
         $masked = $filter ? $filter->censor($message) : $message;
         $hasProfanity = $filter ? $filter->contains($message) : false;
 
+        $socialDelivery = $response->socialDelivery;
+        $socialStatus = $socialDelivery?->status instanceof SocialReplyStatus
+            ? $socialDelivery->status->value
+            : $socialDelivery?->status;
+
         $result = [
             'id' => $response->id,
             'user_name' => $userName,
@@ -62,6 +68,16 @@ class TicketResponsePayload
             'email_sent_at' => $isReporter ? null : $response->email_sent_at?->toIso8601String(),
             'email_failed_at' => $isReporter ? null : $response->email_failed_at?->toIso8601String(),
             'email_error' => $isReporter ? null : $response->email_error,
+            'social_delivery' => (! $isReporter && $socialDelivery !== null) ? [
+                'id' => $socialDelivery->id,
+                'platform' => $socialDelivery->platform,
+                'status' => $socialStatus,
+                'platform_reply_id' => $socialDelivery->platform_reply_id,
+                'last_error_code' => $socialDelivery->last_error_code,
+                'last_error_message' => $socialDelivery->last_error_message,
+                'sent_at' => $socialDelivery->sent_at?->toIso8601String(),
+                'attempts' => (int) $socialDelivery->attempts,
+            ] : null,
             'attachments' => $response->attachments->map(fn ($attachment) => [
                 'id' => $attachment->id,
                 'original_name' => $attachment->original_name,

@@ -1,4 +1,5 @@
 import CompletedStamp from '@/components/atoms/completed-stamp';
+import { extractSocialPlatform } from '@/components/atoms/social-platform-icon';
 import { AttachmentPreviewDialog } from '@/components/molecules/attachment-preview-dialog';
 import { IncomingReportsPresenceBar } from '@/components/molecules/incoming-reports-presence-bar';
 import { TicketFlagButton } from '@/components/molecules/ticket-flag-button';
@@ -238,6 +239,9 @@ export default function ShowIncomingReportsView() {
                     />
                 }
                 getResendUrl={(response) => route('dashboard.admin.incoming-reports.responses.resend', { ticket: ticket.id, response: response.id })}
+                getResendSocialUrl={(response) =>
+                    route(`${routePrefix}.incoming-reports.responses.resend-social`, { ticket: ticket.id, response: response.id })
+                }
                 showOriginal={showOriginal}
                 onToggle={toggleOriginal}
                 footerExtra={
@@ -259,6 +263,7 @@ export default function ShowIncomingReportsView() {
                             currentUserId={auth.user.id}
                             viewers={live.viewers}
                             typingNames={live.typingNames}
+                            socialPlatform={extractSocialPlatform(ticket.source_app)}
                         />
                     ) : !perms.reply &&
                       auth.user.role !== 'admin' &&

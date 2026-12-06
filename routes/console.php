@@ -47,6 +47,15 @@ foreach (['youtube', 'facebook', 'instagram'] as $platform) {
         ->onOneServer()
         ->withoutOverlapping(5)
         ->onFailure(function (string $message) use ($platform): void {
-            \Illuminate\Support\Facades\Log::error("Jadwal social:import {$platform} gagal dijalankan.", ['message' => $message]);
+            Log::error("Jadwal social:import {$platform} gagal dijalankan.", ['message' => $message]);
         });
 }
+
+// Ingatkan admin bila operator piket hari ini belum login melewati toleransi.
+Schedule::command('duty:notify-missing-logins')
+    ->weekdays()
+    ->between('07:30', '17:00')
+    ->everyFiveMinutes()
+    ->timezone('Asia/Jakarta')
+    ->onOneServer()
+    ->withoutOverlapping(5);

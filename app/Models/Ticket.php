@@ -422,4 +422,26 @@ class Ticket extends Model
         return filled($this->access_code)
             && hash_equals((string) $this->access_code, (string) $code);
     }
+
+    /**
+     * Nama platform media sosial bila tiket berasal dari impor komentar (instagram|facebook|youtube).
+     */
+    public function socialPlatform(): ?string
+    {
+        if (filled($this->source_app) && str_starts_with((string) $this->source_app, 'social_')) {
+            $platform = substr((string) $this->source_app, 7);
+            if (in_array($platform, ['instagram', 'facebook', 'youtube'], true)) {
+                return $platform;
+            }
+        }
+
+        $slug = $this->channel?->slug;
+
+        return match ($slug) {
+            'sosial-media-instagram' => 'instagram',
+            'sosial-media-facebook' => 'facebook',
+            'sosial-media-youtube' => 'youtube',
+            default => null,
+        };
+    }
 }

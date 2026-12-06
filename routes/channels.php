@@ -103,6 +103,14 @@ Broadcast::channel('dashboard.admin', function (User $user) {
 });
 
 /**
+ * Private channel papan Jadwal Operator. Admin dan operator aktif boleh
+ * berlangganan; payload event hanya sinyal reload, bukan data pribadi.
+ */
+Broadcast::channel('duty.schedule', function (User $user) {
+    return ($user->isAdmin() || $user->isOperator()) && $user->is_active === true;
+});
+
+/**
  * Private channel admin untuk pembaruan realtime daftar laporan (flag, pengawasan, create, update).
  * Hanya role admin yang diizinkan menerima semua perubahan laporan.
  */

@@ -215,7 +215,7 @@ class InputDataController extends Controller
             'assignmentLogs.fromUser',
             'assignmentLogs.toUser',
             'assignmentLogs.performer',
-            'responses' => fn ($query) => $query->orderBy('created_at')->orderBy('id')->with(['user', 'attachments']),
+            'responses' => fn ($query) => $query->orderBy('created_at')->orderBy('id')->with(['user', 'attachments', 'socialDelivery']),
         ])
             ->where('ticket_number', $ticketNumber)
             ->where('source_app', 'admin')

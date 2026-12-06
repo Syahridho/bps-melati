@@ -74,6 +74,7 @@ export function mapIncomingReportsToDetailData(ticket: TicketDetail): TicketDeta
             email_sent_at: resp.email_sent_at,
             email_failed_at: resp.email_failed_at,
             email_error: resp.email_error,
+            social_delivery: resp.social_delivery ?? null,
             attachments: (resp.attachments ?? []).map((att) => ({
                 id: att.id,
                 original_name: att.original_name,
@@ -223,6 +224,7 @@ export function mapInputDataToDetailData(ticket: InputDataTicketDetail): TicketD
             email_sent_at: resp.email_sent_at,
             email_failed_at: resp.email_failed_at,
             email_error: resp.email_error,
+            social_delivery: resp.social_delivery ?? null,
             attachments: (resp.attachments ?? []).map((att) => ({
                 id: att.id,
                 original_name: att.original_name,

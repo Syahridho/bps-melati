@@ -1,11 +1,26 @@
 import { EmailStatusBadge } from '@/components/atoms/email-status-badge';
+import { SocialPlatformIcon, socialPlatformLabel, type SocialPlatform } from '@/components/atoms/social-platform-icon';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { formatFileSize, formatFullDate, isImageMime, isPdfMime, responseTypeLabel, responseTypeVariant } from '@/lib/incoming-reports-utils';
 import { cn } from '@/lib/utils';
-import { useForm } from '@inertiajs/react';
-import { AlertTriangle, Download, FileText, ImageIcon, Paperclip, RefreshCw, TimerOff } from 'lucide-react';
+import { router, useForm } from '@inertiajs/react';
+import {
+    AlertTriangle,
+    CheckCircle2,
+    Clock,
+    Download,
+    FileText,
+    ImageIcon,
+    LoaderCircle,
+    Paperclip,
+    RefreshCw,
+    TimerOff,
+    XCircle,
+} from 'lucide-react';
+import { useState } from 'react';
+import { toast } from 'sonner';
 import { TicketAttachmentItem, TicketResponseEntry } from './types';
 
 export interface TicketResponseItemProps {
@@ -14,6 +29,7 @@ export interface TicketResponseItemProps {
     onToggle?: () => void;
     onPreviewAttachment: (attachment: TicketAttachmentItem, list?: TicketAttachmentItem[]) => void;
     resendUrl?: string;
+    resendSocialUrl?: string;
     reporterEmail?: string;
 }
 
@@ -23,12 +39,16 @@ export function TicketResponseItem({
     // onToggle,
     onPreviewAttachment,
     resendUrl,
+    resendSocialUrl,
     reporterEmail,
 }: TicketResponseItemProps) {
     const dateSource = response.sent_at || response.created_at;
     const isSystem = response.is_system === true;
     const isReporter = response.is_reporter === true;
     const showEmailWarning = response.email_status === 'failed' || response.email_status === 'bounced';
+    const socialDelivery = !isReporter ? response.social_delivery : null;
+    const showSocialWarning = socialDelivery?.status === 'failed';
+    const [resendingSocial, setResendingSocial] = useState(false);
 
     // const canShowOriginal = Boolean(response.has_profanity && response.message_original != null);
 
@@ -40,7 +60,7 @@ export function TicketResponseItem({
                 className={cn(
                     'flex max-w-[85%] flex-col gap-1.5 sm:max-w-[70%]',
                     isReporter ? 'items-end' : 'items-start',
-                    showEmailWarning && 'w-full sm:w-[28rem]',
+                    (showEmailWarning || showSocialWarning) && 'w-full sm:w-[28rem]',
                 )}
             >
                 {/* Bagian Atas: Nama & Badge (DI LUAR BUBBLE) */}
@@ -130,6 +150,12 @@ export function TicketResponseItem({
                                 />
                             </>
                         )}
+                        {socialDelivery && (
+                            <>
+                                <span className="hidden sm:inline">•</span>
+                                <SocialDeliveryBadge delivery={socialDelivery} />
+                            </>
+                        )}
                     </div>
                 )}
 
@@ -144,6 +170,48 @@ export function TicketResponseItem({
                             </span>
                         </div>
                         {resendUrl && <ResendForm url={resendUrl} currentEmail={reporterEmail ?? ''} />}
+                    </div>
+                )}
+
+                {/* Peringatan Pengiriman Media Sosial Gagal */}
+                {showSocialWarning && socialDelivery && (
+                    <div className="mt-1 w-full space-y-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2">
+                        <div className="flex items-start gap-2 text-xs text-red-700 dark:text-red-400">
+                            <XCircle className="mt-0.5 size-3.5 shrink-0" />
+                            <span>
+                                Gagal mengirim ke {socialPlatformLabel(socialDelivery.platform)}:{' '}
+                                {socialDelivery.last_error_message || 'Terjadi kesalahan saat mengirim balasan.'}
+                            </span>
+                        </div>
+                        {resendSocialUrl && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={resendingSocial}
+                                className="bg-background h-8 gap-1.5 text-xs"
+                                onClick={() => {
+                                    setResendingSocial(true);
+                                    router.post(
+                                        resendSocialUrl,
+                                        {},
+                                        {
+                                            preserveScroll: true,
+                                            onSuccess: () => {
+                                                toast.success('Balasan dijadwalkan untuk dikirim ulang.');
+                                            },
+                                            onError: () => {
+                                                toast.error('Gagal menjadwalkan pengiriman ulang.');
+                                            },
+                                            onFinish: () => setResendingSocial(false),
+                                        },
+                                    );
+                                }}
+                            >
+                                <RefreshCw className={cn('size-3', resendingSocial && 'animate-spin')} />
+                                {resendingSocial ? 'Mengirim...' : 'Kirim ulang'}
+                            </Button>
+                        )}
                     </div>
                 )}
             </div>
@@ -179,5 +247,58 @@ function ResendForm({ url, currentEmail }: { url: string; currentEmail: string }
                 Kirim ulang email
             </Button>
         </form>
+    );
+}
+
+function SocialDeliveryBadge({ delivery }: { delivery: NonNullable<TicketResponseEntry['social_delivery']> }) {
+    const label = socialPlatformLabel(delivery.platform);
+    const platform = (
+        delivery.platform === 'instagram' || delivery.platform === 'facebook' || delivery.platform === 'youtube' ? delivery.platform : 'instagram'
+    ) as SocialPlatform;
+
+    if (delivery.status === 'sent') {
+        return (
+            <Badge
+                variant="outline"
+                className="h-5 gap-1 border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
+            >
+                <SocialPlatformIcon platform={platform} className="size-3" />
+                <CheckCircle2 className="size-3" />
+                Terkirim ke {label}
+            </Badge>
+        );
+    }
+
+    if (delivery.status === 'failed') {
+        return (
+            <Badge
+                variant="outline"
+                className="h-5 gap-1 border-red-500/30 bg-red-500/10 px-1.5 py-0 text-[10px] font-medium text-red-700 dark:text-red-400"
+            >
+                <SocialPlatformIcon platform={platform} className="size-3" />
+                <XCircle className="size-3" />
+                Gagal ke {label}
+            </Badge>
+        );
+    }
+
+    if (delivery.status === 'skipped') {
+        return (
+            <Badge variant="outline" className="text-muted-foreground h-5 gap-1 px-1.5 py-0 text-[10px] font-medium">
+                <SocialPlatformIcon platform={platform} className="size-3" />
+                Dilewati ({label})
+            </Badge>
+        );
+    }
+
+    return (
+        <Badge
+            variant="outline"
+            className="h-5 gap-1 border-amber-500/30 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-700 dark:text-amber-400"
+        >
+            <SocialPlatformIcon platform={platform} className="size-3" />
+            {delivery.status === 'pending' ? <LoaderCircle className="size-3 animate-spin" /> : <Clock className="size-3" />}
+            Menunggu ({label})
+        </Badge>
     );
 }

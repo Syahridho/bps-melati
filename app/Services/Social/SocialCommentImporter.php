@@ -7,6 +7,7 @@ use App\Events\TicketCreated;
 use App\Models\Channel;
 use App\Models\CommentImportRun;
 use App\Models\Setting;
+use App\Models\SocialReplyDelivery;
 use App\Models\Ticket;
 use App\Models\User;
 use App\Services\AuditLogger;
@@ -142,6 +143,16 @@ class SocialCommentImporter
 
                 if ($this->isOwnAccount($platform, $comment)) {
                     $recordSkip(CommentSkipReason::OwnAccount);
+
+                    continue;
+                }
+
+                if ($this->isOwnReply($platform, $comment->externalId)) {
+                    Log::info('Komentar sosial dilewati (balasan sendiri).', [
+                        'platform' => $platform,
+                        'external_id' => $comment->externalId,
+                    ]);
+                    $recordSkip(CommentSkipReason::OwnReply);
 
                     continue;
                 }
@@ -317,15 +328,38 @@ class SocialCommentImporter
 
     private function isOwnAccount(string $platform, NormalizedSocialComment $comment): bool
     {
-        $handle = (string) ($comment->externalAuthorHandle ?? '');
+        $handle = trim((string) ($comment->externalAuthorHandle ?? ''));
+        if ($handle === '') {
+            return false;
+        }
 
         return match ($platform) {
-            'youtube' => $handle !== '' && $handle === (string) config('services.youtube.channel_id'),
-            'facebook' => $handle !== '' && $handle === (string) config('services.meta.page_id'),
-            'instagram' => $handle !== '' && config('services.meta.ig_username') !== null
-                && $handle === (string) config('services.meta.ig_username'),
+            'youtube' => $handle === (string) config('services.youtube.channel_id'),
+            'facebook' => $handle === (string) config('services.meta.page_id'),
+            'instagram' => $this->matchesInstagramOwnAccount($handle),
             default => false,
         };
+    }
+
+    private function matchesInstagramOwnAccount(string $handle): bool
+    {
+        $normalizedHandle = ltrim(mb_strtolower($handle), '@');
+        $igUsername = ltrim(mb_strtolower(trim((string) config('services.meta.ig_username', ''))), '@');
+        $igUserId = trim((string) config('services.meta.ig_user_id', ''));
+
+        if ($igUsername !== '' && $normalizedHandle === $igUsername) {
+            return true;
+        }
+
+        return $igUserId !== '' && $handle === $igUserId;
+    }
+
+    private function isOwnReply(string $platform, string $externalId): bool
+    {
+        return SocialReplyDelivery::query()
+            ->where('platform', $platform)
+            ->where('platform_reply_id', $externalId)
+            ->exists();
     }
 
     private function isUniqueViolation(QueryException $e): bool

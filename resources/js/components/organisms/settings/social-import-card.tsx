@@ -66,6 +66,7 @@ const PLATFORM_KEYS = PLATFORMS.map((platform) => platform.key);
 const SKIP_REASON_LABELS: Record<string, string> = {
     duplicate: 'duplikat',
     own_account: 'akun sendiri',
+    own_reply: 'balasan sendiri',
     too_short: 'terlalu pendek',
     too_few_words: 'kata terlalu sedikit',
     ignored_only: 'hanya kata diabaikan',

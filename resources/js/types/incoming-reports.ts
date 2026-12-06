@@ -1,6 +1,6 @@
 import { type PaginatedData } from '@/components/molecules/pagination';
-import { type ChannelGroup } from '@/types/input-data';
 import { type SharedData } from '@/types';
+import { type ChannelGroup } from '@/types/input-data';
 
 export type Classification = 'pengaduan' | 'aspirasi' | 'permintaan_informasi';
 export type Status = 'baru' | 'respon_awal' | 'respon_substantif' | 'selesai';
@@ -42,6 +42,16 @@ export interface TicketResponseItem {
     email_sent_at?: string | null;
     email_failed_at?: string | null;
     email_error?: string | null;
+    social_delivery?: {
+        id: number;
+        platform: 'instagram' | 'facebook' | 'youtube' | string;
+        status: 'pending' | 'sent' | 'failed' | 'skipped' | string;
+        platform_reply_id?: string | null;
+        last_error_code?: string | null;
+        last_error_message?: string | null;
+        sent_at?: string | null;
+        attempts?: number;
+    } | null;
     attachments: Attachment[];
     has_profanity?: boolean;
 }

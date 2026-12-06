@@ -4,10 +4,12 @@ namespace App\Providers;
 
 use App\Models\CensoredWord;
 use App\Models\Channel;
+use App\Models\LeaveRequest;
 use App\Models\Ticket;
 use App\Models\User;
 use App\Observers\ChannelObserver;
 use App\Observers\TicketObserver;
+use App\Policies\LeaveRequestPolicy;
 use App\Policies\TicketPolicy;
 use App\Services\TicketCacheInvalidator;
 use App\Support\ProfanityFilter;
@@ -65,6 +67,7 @@ class AppServiceProvider extends ServiceProvider
         });
 
         Gate::policy(Ticket::class, TicketPolicy::class);
+        Gate::policy(LeaveRequest::class, LeaveRequestPolicy::class);
 
         Ticket::observe(TicketObserver::class);
         Channel::observe(ChannelObserver::class);

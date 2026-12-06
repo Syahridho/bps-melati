@@ -241,3 +241,89 @@ test('incoming reports detail still shows system and staff responses', function 
             ->where('ticket.responses', fn ($responses) => count($responses) === 2)
         );
 });
+
+test('response message containing URL and permission text is stored exactly once', function () {
+    Mail::fake();
+
+    $ticket = Ticket::create([
+        'ticket_number' => 'I-1400/122026/XU1306',
+        'period' => '2026-12',
+        'sequence' => 1306,
+        'classification' => 'permintaan_informasi',
+        'channel_id' => $this->channel->id,
+        'reporter_name' => 'Warga Uji',
+        'reporter_email' => 'uji@example.com',
+        'content' => 'Pertanyaan pengujian teks tanggapan.',
+        'status' => 'baru',
+    ]);
+
+    $message = 'incoming-reports/I-1400/122026/XU1306 pages_manage_engagement';
+
+    actingAs($this->admin)
+        ->post(route('dashboard.admin.incoming-reports.responses.store', $ticket), [
+            'response_type' => 'respon_awal',
+            'response_message' => $message,
+        ])
+        ->assertRedirect();
+
+    $responses = TicketResponse::where('ticket_id', $ticket->id)->get();
+
+    expect($responses)->toHaveCount(1)
+        ->and($responses->first()->message)->toBe($message);
+});
+
+test('reply message made of one repeated fragment is rejected before it is stored', function () {
+    Mail::fake();
+
+    $ticket = Ticket::create([
+        'ticket_number' => 'L-1400/092026/0006',
+        'period' => '2026-09',
+        'sequence' => 6,
+        'classification' => 'pengaduan',
+        'service_type' => 'pst',
+        'channel_id' => $this->channel->id,
+        'content' => 'Laporan pengujian teks tanggapan berulang.',
+        'status' => 'baru',
+    ]);
+
+    $message = str_repeat('pages_manage_engagement', 10);
+
+    actingAs($this->admin)
+        ->post(route('dashboard.admin.incoming-reports.responses.store', $ticket), [
+            'response_type' => 'respon_awal',
+            'response_message' => $message,
+        ])
+        ->assertSessionHasErrors([
+            'response_message' => 'Pesan tanggapan terdeteksi berisi potongan teks yang berulang. Periksa kembali isi balasan sebelum mengirim.',
+        ]);
+
+    expect(TicketResponse::where('ticket_id', $ticket->id)->count())->toBe(0);
+    Mail::assertNothingQueued();
+});
+
+test('reply message with a word repeated a few times is still accepted', function () {
+    Mail::fake();
+
+    $ticket = Ticket::create([
+        'ticket_number' => 'L-1400/092026/0007',
+        'period' => '2026-09',
+        'sequence' => 7,
+        'classification' => 'pengaduan',
+        'service_type' => 'pst',
+        'channel_id' => $this->channel->id,
+        'content' => 'Laporan pengujian teks tanggapan wajar.',
+        'status' => 'baru',
+    ]);
+
+    $message = 'Terima kasih, terima kasih. Laporan Anda sudah kami tindak lanjuti.';
+
+    actingAs($this->admin)
+        ->post(route('dashboard.admin.incoming-reports.responses.store', $ticket), [
+            'response_type' => 'respon_awal',
+            'response_message' => $message,
+        ])
+        ->assertSessionHasNoErrors()
+        ->assertRedirect();
+
+    expect(TicketResponse::where('ticket_id', $ticket->id)->value('message'))->toBe($message);
+});

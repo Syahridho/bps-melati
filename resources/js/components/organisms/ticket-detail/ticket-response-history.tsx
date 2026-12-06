@@ -18,6 +18,7 @@ export interface TicketResponseHistoryProps {
     onPreviewAttachment: (attachment: TicketAttachmentItem, list?: TicketAttachmentItem[]) => void;
     lastItemRef?: RefObject<HTMLDivElement | null>;
     getResendUrl?: (response: TicketResponseEntry) => string | undefined;
+    getResendSocialUrl?: (response: TicketResponseEntry) => string | undefined;
     showOriginal?: boolean;
     onToggle?: () => void;
 }
@@ -35,6 +36,7 @@ export function TicketResponseHistory({
     onPreviewAttachment,
     lastItemRef,
     getResendUrl,
+    getResendSocialUrl,
     showOriginal = false,
     onToggle,
 }: TicketResponseHistoryProps) {
@@ -68,6 +70,11 @@ export function TicketResponseHistory({
                                     resendUrl={
                                         canResend && (response.email_status === 'failed' || response.email_status === 'bounced') && getResendUrl
                                             ? getResendUrl(response)
+                                            : undefined
+                                    }
+                                    resendSocialUrl={
+                                        !readOnly && response.social_delivery?.status === 'failed' && getResendSocialUrl
+                                            ? getResendSocialUrl(response)
                                             : undefined
                                     }
                                     reporterEmail={reporterEmail}

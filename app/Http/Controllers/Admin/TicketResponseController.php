@@ -4,18 +4,22 @@ namespace App\Http\Controllers\Admin;
 
 use App\Actions\ReplyToTicket;
 use App\Enums\EmailStatus;
+use App\Enums\SocialReplyStatus;
 use App\Exceptions\TicketAlreadyCompletedException;
 use App\Exceptions\TicketAlreadyRespondedException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreTicketRequest;
 use App\Http\Requests\StoreTicketResponseRequest;
+use App\Jobs\SendSocialReplyJob;
 use App\Jobs\SendTicketResponseNotification;
 use App\Models\Ticket;
 use App\Models\TicketResponse;
 use App\Models\User;
+use App\Services\AuditLogger;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
@@ -118,7 +122,8 @@ class TicketResponseController extends Controller
 
         // Permintaan kembar: balasan sudah tersimpan, jangan ulangi broadcast/notifikasi.
         if (! $result->replayed) {
-            $replyToTicket->afterCommit($ticket, $response, $actor);
+            $sendToSocial = $request->has('send_to_social') ? $request->boolean('send_to_social') : true;
+            $replyToTicket->afterCommit($ticket, $response, $actor, $sendToSocial);
         }
 
         if ($request->expectsJson()) {
@@ -203,6 +208,49 @@ class TicketResponseController extends Controller
 
         return back()->with('flash', [
             'success' => 'Email pelapor diperbarui dan notifikasi sedang dikirim ulang.',
+        ]);
+    }
+
+    /**
+     * Kirim ulang balasan media sosial yang gagal.
+     * Otorisasi sama dengan tombol Balas (`reply` policy).
+     */
+    public function resendSocial(Ticket $ticket, TicketResponse $response): RedirectResponse
+    {
+        $user = request()->user();
+        abort_unless($user instanceof User, 403);
+        abort_unless($response->ticket_id === $ticket->id, 404);
+        abort_unless(Gate::forUser($user)->allows('reply', $ticket), 403);
+
+        $delivery = $response->socialDelivery;
+        abort_if($delivery === null, 404);
+
+        if ($delivery->status === SocialReplyStatus::Sent || filled($delivery->platform_reply_id)) {
+            return back()->withErrors(['social_delivery' => 'Balasan media sosial ini sudah terkirim.']);
+        }
+
+        $delivery->update([
+            'status' => SocialReplyStatus::Pending,
+            'last_error_code' => null,
+            'last_error_message' => null,
+        ]);
+
+        AuditLogger::log(
+            eventType: 'social_reply.retried',
+            category: 'ticket',
+            actor: $user,
+            ticket: $ticket,
+            meta: [
+                'platform' => $delivery->platform,
+                'response_id' => $response->id,
+                'delivery_id' => $delivery->id,
+            ],
+        );
+
+        SendSocialReplyJob::dispatch($delivery->id)->afterCommit();
+
+        return back()->with('flash', [
+            'success' => 'Balasan media sosial sedang dikirim ulang.',
         ]);
     }
 }

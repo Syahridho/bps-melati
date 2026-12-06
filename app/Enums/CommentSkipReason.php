@@ -6,6 +6,7 @@ enum CommentSkipReason: string
 {
     case Duplicate = 'duplicate';
     case OwnAccount = 'own_account';
+    case OwnReply = 'own_reply';
     case TooShort = 'too_short';
     case TooFewWords = 'too_few_words';
     case IgnoredOnly = 'ignored_only';
@@ -16,6 +17,7 @@ enum CommentSkipReason: string
         return match ($this) {
             self::Duplicate => 'duplikat',
             self::OwnAccount => 'akun sendiri',
+            self::OwnReply => 'balasan sendiri',
             self::TooShort => 'terlalu pendek',
             self::TooFewWords => 'kata terlalu sedikit',
             self::IgnoredOnly => 'hanya kata diabaikan',

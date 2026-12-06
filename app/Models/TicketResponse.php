@@ -6,6 +6,7 @@ use App\Enums\EmailStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class TicketResponse extends Model
 {
@@ -56,6 +57,11 @@ class TicketResponse extends Model
     public function attachments(): HasMany
     {
         return $this->hasMany(ResponseAttachment::class);
+    }
+
+    public function socialDelivery(): HasOne
+    {
+        return $this->hasOne(SocialReplyDelivery::class);
     }
 
     protected static function booted(): void

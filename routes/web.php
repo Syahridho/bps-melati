@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\DutyScheduleController;
 use App\Http\Controllers\Admin\TicketFlagController;
 use App\Http\Controllers\Admin\TicketPengawasanController;
 use App\Http\Controllers\Admin\TicketResponseController;
@@ -11,12 +12,17 @@ use App\Http\Controllers\Dashboard\CompletedReportsController;
 use App\Http\Controllers\Dashboard\DashboardController;
 use App\Http\Controllers\Dashboard\IncomingReportsController;
 use App\Http\Controllers\Dashboard\InputDataController;
+use App\Http\Controllers\Dashboard\LeaveRequestController;
+use App\Http\Controllers\Dashboard\MyDutyCalendarController;
+use App\Http\Controllers\Dashboard\MyDutyScheduleController;
+use App\Http\Controllers\Dashboard\MyLeaveHistoryController;
 use App\Http\Controllers\Dashboard\MyReportsController;
 use App\Http\Controllers\Dashboard\OperatorController;
 use App\Http\Controllers\Dashboard\Recap\MonthlyRecapController;
 use App\Http\Controllers\Dashboard\Recap\PeriodicRecapController;
 use App\Http\Controllers\Dashboard\SocialSyncController;
 use App\Http\Controllers\Dashboard\TicketAssignmentController;
+use App\Http\Controllers\LeaveRequestAttachmentController;
 use App\Http\Controllers\PushSubscriptionController;
 use App\Http\Controllers\TicketController;
 use App\Http\Controllers\WelcomeController;
@@ -33,6 +39,9 @@ Route::post('/check/{ticketNumber}/complete', [CheckTicketController::class, 'co
 Route::get('/check/lampiran/{type}/{id}', CheckAttachmentDownloadController::class)->middleware(['signed', 'throttle:30,1'])->whereIn('type', ['ticket', 'response'])->whereNumber('id')->name('check.attachments.download');
 
 Route::middleware(['auth'])->group(function () {
+    Route::get('leave-requests/{leaveRequest}/attachment', LeaveRequestAttachmentController::class)
+        ->name('leave-requests.attachment');
+
     Route::post('social/sync/{platform}', [SocialSyncController::class, 'sync'])->name('social.sync');
     Route::get('social/sync-status', [SocialSyncController::class, 'status'])->name('social.sync-status');
     Route::get('dashboard', function (Request $request) {
@@ -105,6 +114,8 @@ Route::middleware(['auth'])->group(function () {
             ->name('incoming-reports.responses.store');
         Route::post('incoming-reports/{ticket}/responses/{response}/resend', [TicketResponseController::class, 'resend'])
             ->name('incoming-reports.responses.resend');
+        Route::post('incoming-reports/{ticket}/responses/{response}/resend-social', [TicketResponseController::class, 'resendSocial'])
+            ->name('incoming-reports.responses.resend-social');
         Route::patch('incoming-reports/{ticketNumber}/pengawasan', [TicketPengawasanController::class, 'update'])->name('incoming-reports.pengawasan')->where('ticketNumber', '.*');
         Route::patch('incoming-reports/{ticketNumber}/tandai', [TicketFlagController::class, 'update'])->middleware('throttle:60,1')->name('incoming-reports.tandai')->where('ticketNumber', '.*');
         Route::patch('completed-reports/{ticketNumber}/tandai', [TicketFlagController::class, 'update'])->middleware('throttle:60,1')->name('completed-reports.tandai')->where('ticketNumber', '.*');
@@ -124,6 +135,20 @@ Route::middleware(['auth'])->group(function () {
         Route::delete('operator-management/{operator}', [OperatorController::class, 'destroy'])->name('operator.destroy');
         Route::post('operator-management/{operator}/force-logout', [OperatorController::class, 'forceLogout'])->name('operator.force-logout');
         Route::get('operator-management/performance', [OperatorController::class, 'performance'])->name('operator.performance');
+
+        // Jadwal Operator (piket mingguan), pengajuan cuti, hari libur, log login.
+        Route::get('duty-schedules', [DutyScheduleController::class, 'index'])->name('duty-schedules.index');
+        Route::post('duty-schedules', [DutyScheduleController::class, 'assign'])->name('duty-schedules.assign');
+        Route::delete('duty-schedules/{date}', [DutyScheduleController::class, 'destroy'])
+            ->where('date', '\d{4}-\d{2}-\d{2}')
+            ->name('duty-schedules.destroy');
+        Route::patch('leave-requests/{leaveRequest}/approve', [DutyScheduleController::class, 'approve'])
+            ->name('leave-requests.approve');
+        Route::patch('leave-requests/{leaveRequest}/reject', [DutyScheduleController::class, 'reject'])
+            ->name('leave-requests.reject');
+        Route::post('holidays', [DutyScheduleController::class, 'storeHoliday'])->name('holidays.store');
+        Route::put('holidays/{holiday}', [DutyScheduleController::class, 'updateHoliday'])->name('holidays.update');
+        Route::delete('holidays/{holiday}', [DutyScheduleController::class, 'destroyHoliday'])->name('holidays.destroy');
     });
 
     Route::middleware('role:operator,operator_tim')->prefix('dashboard/operator')->name('dashboard.operator.')->group(function () {
@@ -139,6 +164,8 @@ Route::middleware(['auth'])->group(function () {
         Route::post('incoming-reports/{ticket}/responses', [TicketResponseController::class, 'store'])
             ->middleware('throttle:ticket-response')
             ->name('incoming-reports.responses.store');
+        Route::post('incoming-reports/{ticket}/responses/{response}/resend-social', [TicketResponseController::class, 'resendSocial'])
+            ->name('incoming-reports.responses.resend-social');
     });
 
     Route::middleware('role:operator')->prefix('dashboard/operator')->name('dashboard.operator.')->group(function () {
@@ -150,6 +177,24 @@ Route::middleware(['auth'])->group(function () {
         Route::delete('incoming-reports/{ticketNumber}', [IncomingReportsController::class, 'destroy'])->name('incoming-reports.destroy')->where('ticketNumber', '.*');
         Route::post('incoming-reports/{ticket}/claim', [TicketAssignmentController::class, 'claim'])
             ->name('incoming-reports.claim');
+
+        // Jadwal piket pribadi dan pengajuan cuti/izin operator.
+        Route::get('duty-schedule', [MyDutyScheduleController::class, 'index'])
+            ->name('duty-schedule.index');
+        Route::get('duty-calendar', MyDutyCalendarController::class)
+            ->name('duty-calendar.index');
+        // Riwayat pengajuan kini menyatu di "Jadwal Saya". URL lama tetap
+        // diarahkan ke sana supaya tautan notifikasi/bookmark tidak 404.
+        Route::get('leave-requests', fn () => redirect('/dashboard/operator/duty-schedule#riwayat-pengajuan'))
+            ->name('leave-requests.index');
+        Route::get('leave-history', [MyLeaveHistoryController::class, 'index'])
+            ->name('leave-history.index');
+        Route::get('leave-history/{leaveRequest}', [MyLeaveHistoryController::class, 'show'])
+            ->name('leave-history.show');
+        Route::post('leave-requests', [LeaveRequestController::class, 'store'])
+            ->name('leave-requests.store');
+        Route::delete('leave-requests/{leaveRequest}', [LeaveRequestController::class, 'cancel'])
+            ->name('leave-requests.cancel');
         Route::patch('incoming-reports/{ticketNumber}/pengawasan', [TicketPengawasanController::class, 'update'])->name('incoming-reports.pengawasan')->where('ticketNumber', '.*');
         Route::patch('incoming-reports/{ticketNumber}/tandai', [TicketFlagController::class, 'update'])->middleware('throttle:60,1')->name('incoming-reports.tandai')->where('ticketNumber', '.*');
         Route::patch('completed-reports/{ticketNumber}/tandai', [TicketFlagController::class, 'update'])->middleware('throttle:60,1')->name('completed-reports.tandai')->where('ticketNumber', '.*');

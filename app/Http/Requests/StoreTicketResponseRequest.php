@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Models\Ticket;
+use App\Rules\NotRepeatedText;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -43,7 +44,7 @@ class StoreTicketResponseRequest extends FormRequest
     {
         return [
             'response_type' => ['required', 'in:respon_awal,respon_substantif'],
-            'response_message' => ['required', 'string', 'min:10', 'max:5000'],
+            'response_message' => ['required', 'string', 'min:10', 'max:5000', new NotRepeatedText],
             'response_attachments' => ['nullable', 'array', 'max:3'],
             'response_attachments.*' => [
                 'file',
@@ -55,6 +56,8 @@ class StoreTicketResponseRequest extends FormRequest
             'idempotency_key' => ['nullable', 'uuid'],
             // Versi tiket yang dilihat pengguna; dipakai untuk deteksi layar usang.
             'expected_version' => ['nullable', 'integer', 'min:0'],
+            // Opsional: kirim balasan ke media sosial asal tiket (default true untuk tiket sosmed).
+            'send_to_social' => ['nullable', 'boolean'],
         ];
     }
 

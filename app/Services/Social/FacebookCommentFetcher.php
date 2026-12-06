@@ -2,6 +2,7 @@
 
 namespace App\Services\Social;
 
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -17,9 +18,11 @@ class FacebookCommentFetcher implements SocialCommentFetcher
     {
         $pageId = (string) config('services.meta.page_id');
         $token = (string) config('services.meta.page_token');
+        $version = trim((string) config('services.meta.graph_version', 'v19.0'));
 
         if ($pageId === '' || $token === '') {
             Log::warning('Impor Facebook dilewati: kredensial belum lengkap.', ['platform' => 'facebook']);
+
             return [];
         }
 
@@ -27,7 +30,7 @@ class FacebookCommentFetcher implements SocialCommentFetcher
 
         try {
             $postsResponse = Http::retry(3, 200)->timeout(30)->get(
-                "https://graph.facebook.com/v19.0/{$pageId}/posts",
+                "https://graph.facebook.com/{$version}/{$pageId}/posts",
                 [
                     'fields' => 'id,permalink_url,created_time',
                     'limit' => 25,
@@ -39,11 +42,13 @@ class FacebookCommentFetcher implements SocialCommentFetcher
                 'platform' => 'facebook',
                 'error' => $e->getMessage(),
             ]);
+
             return [];
         }
 
         if ($postsResponse->failed()) {
             $this->logGraphError('facebook', $postsResponse);
+
             return [];
         }
 
@@ -62,7 +67,7 @@ class FacebookCommentFetcher implements SocialCommentFetcher
 
             try {
                 $commentsResponse = Http::retry(3, 200)->timeout(30)->get(
-                    "https://graph.facebook.com/v19.0/{$postId}/comments",
+                    "https://graph.facebook.com/{$version}/{$postId}/comments",
                     [
                         'fields' => 'id,message,from{id,name},created_time,permalink_url',
                         'limit' => 100,
@@ -75,11 +80,13 @@ class FacebookCommentFetcher implements SocialCommentFetcher
                     'post_id' => $postId,
                     'error' => $e->getMessage(),
                 ]);
+
                 continue;
             }
 
             if ($commentsResponse->failed()) {
                 $this->logGraphError('facebook', $commentsResponse);
+
                 continue;
             }
 
@@ -122,7 +129,7 @@ class FacebookCommentFetcher implements SocialCommentFetcher
         return $result;
     }
 
-    private function logGraphError(string $platform, \Illuminate\Http\Client\Response $response): void
+    private function logGraphError(string $platform, Response $response): void
     {
         $json = $response->json();
         $error = is_array($json) && isset($json['error']) && is_array($json['error']) ? $json['error'] : [];

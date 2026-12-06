@@ -32,10 +32,10 @@ export function useTicketLive({ ticket, user, showReplyForm, onCompleted }: Opti
         setVersion(ticket.version ?? 0);
     }, [ticket]);
 
-    // polling selama ada email berstatus pending (maks 2 menit)
-    const hasPendingEmail = responses.some((r) => r.email_status === 'pending');
+    // polling selama ada email atau balasan media sosial berstatus pending (maks 2 menit)
+    const hasPendingDelivery = responses.some((r) => r.email_status === 'pending' || r.social_delivery?.status === 'pending');
     useEffect(() => {
-        if (!hasPendingEmail) return;
+        if (!hasPendingDelivery) return;
 
         const startedAt = Date.now();
         const interval = setInterval(() => {
@@ -47,7 +47,7 @@ export function useTicketLive({ ticket, user, showReplyForm, onCompleted }: Opti
         }, EMAIL_POLL_INTERVAL);
 
         return () => clearInterval(interval);
-    }, [hasPendingEmail]);
+    }, [hasPendingDelivery]);
 
     // catat jumlah balasan saat form dibuka, untuk notifikasi balasan baru
     const responseCountRef = useRef(responses.length);
@@ -94,6 +94,18 @@ export function useTicketLive({ ticket, user, showReplyForm, onCompleted }: Opti
                               email_sent_at: event.email_sent_at ?? null,
                               email_failed_at: event.email_failed_at ?? null,
                               email_error: event.email_error ?? null,
+                          }
+                        : r,
+                ),
+            );
+        },
+        onSocialStatusUpdate: (event) => {
+            setResponses((prev) =>
+                prev.map((r) =>
+                    r.id === event.response_id
+                        ? {
+                              ...r,
+                              social_delivery: event.social_delivery,
                           }
                         : r,
                 ),

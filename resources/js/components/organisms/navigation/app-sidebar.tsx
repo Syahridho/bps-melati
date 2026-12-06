@@ -6,7 +6,7 @@ import { useAuthRole } from '@/hooks/use-auth-role';
 import { type NavItem, type SharedData } from '@/types';
 import { Link, router, usePage } from '@inertiajs/react';
 import { useEcho, useEchoPublic } from '@laravel/echo-react';
-import { ClipboardCheck, ClipboardList, FilePlus2, Folder, Inbox, LayoutGrid, ScrollText, SettingsIcon, Users } from 'lucide-react';
+import { CalendarDays, ClipboardCheck, ClipboardList, FilePlus2, Folder, Inbox, LayoutGrid, ScrollText, SettingsIcon, Users } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -124,6 +124,11 @@ export function AppSidebar() {
             icon: Users,
         },
         {
+            title: 'Jadwal Operator',
+            url: '/dashboard/admin/duty-schedules',
+            icon: CalendarDays,
+        },
+        {
             title: 'Input Data',
             url: '/dashboard/admin/input-data',
             icon: FilePlus2,
@@ -175,6 +180,11 @@ export function AppSidebar() {
             title: 'Dashboard',
             url: '/dashboard/operator',
             icon: LayoutGrid,
+        },
+        {
+            title: 'Jadwal Saya',
+            url: '/dashboard/operator/duty-schedule',
+            icon: CalendarDays,
         },
         {
             title: 'Input Data',

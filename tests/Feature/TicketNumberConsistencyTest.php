@@ -82,9 +82,13 @@ test('pembuatan berturut-turut jalur publik dan admin menghasilkan urutan tanpa 
 });
 
 test('Input Data membuat tiket dengan nomor format baru dan melanjutkan urutan', function () {
+    // Input Data memakai periode berjalan, jadi jangan hardcode bulan di test.
+    $period = now()->format('Y-m');
+    $periodCompact = now()->format('mY');
+
     Ticket::create(array_merge([
-        'ticket_number' => 'L-1400/112026/AA2124',
-        'period' => '2026-11',
+        'ticket_number' => 'L-1400/'.$periodCompact.'/AA2124',
+        'period' => $period,
         'sequence' => 2124,
         'classification' => 'pengaduan',
         'channel_id' => $this->channel->id,
@@ -100,7 +104,7 @@ test('Input Data membuat tiket dengan nomor format baru dan melanjutkan urutan',
 
     $ticket = Ticket::where('source_app', 'admin')->latest('id')->first();
 
-    expect($ticket->ticket_number)->toMatch('/^A-1400\/112026\/[A-Z]{2}2125$/');
+    expect($ticket->ticket_number)->toMatch('/^A-1400\/'.$periodCompact.'\/[A-Z]{2}2125$/');
     expect($ticket->sequence)->toBe(2125);
     expect($ticket->source_app)->toBe('admin');
     expect($ticket->created_by)->toBe($this->admin->id);

@@ -595,6 +595,79 @@ lama menjadi pembuka yang meng-export komponen di dalamnya.
 Test memakai Pest dan memerlukan basis data MySQL terpisah dengan data awal
 sudah tersedia. Jalankan `php artisan test` sebelum menentukan kode siap.
 
+## Balasan otomatis ke media sosial
+
+Tanggapan petugas pada laporan yang berasal dari komentar media sosial dapat
+sekaligus dikirim sebagai balasan publik di platform asalnya. Fitur ini aktif
+secara default untuk tiket dengan `source_app` berawalan `social_`
+(`social_instagram`, `social_facebook`, `social_youtube`).
+
+Cara kerja:
+
+1. Saat petugas menekan **Balas**, centang **Kirim juga sebagai balasan di
+   {platform}** (aktif secara default, hanya tampil untuk tiket media sosial).
+   Sebelum dikirim, muncul pratinjau isi balasan dengan peringatan bahwa
+   balasan akan tampil publik.
+2. Tanggapan tetap tersimpan di Riwayat Tanggapan Melati, lalu sebuah catatan
+   `social_reply_deliveries` berstatus `pending` dibuat dan
+   `SendSocialReplyJob` diantrekan. Pengiriman tidak pernah dilakukan di dalam
+   request HTTP, sehingga tanggapan tetap tersimpan bila platform gagal.
+3. Status di Riwayat Tanggapan berubah menjadi **Terkirim**, **Menunggu**, atau
+   **Gagal**. Kegagalan permanen (komentar dihapus/tersembunyi, token tidak
+   valid, izin kurang, komentar siaran langsung) tidak diulang otomatis;
+   gunakan tombol **Kirim ulang**. Gangguan sementara (rate limit, 5xx,
+   timeout) diulang dengan backoff.
+
+Platform yang didukung:
+
+- **Instagram** — `POST /{comment-id}/replies`. Token memerlukan
+  `instagram_basic`, `instagram_manage_comments`, `pages_show_list`, dan
+  `pages_read_engagement`.
+- **Facebook** — `POST /{comment-id}/comments` dengan **Page Access Token**.
+  Token memerlukan izin `pages_manage_engagement` (app Meta harus berstatus
+  *Ready for testing* atau *Live*). ID komentar dipakai apa adanya, yaitu
+  `{id-postingan}_{id-komentar}` dari `tickets.external_id`; jangan dipotong.
+  Balasan yang tercatat di Facebook berasal dari `META_PAGE_ID`.
+- **YouTube** — belum tersedia. Memerlukan OAuth 2.0 dengan scope
+  `youtube.force-ssl` (bukan API key).
+
+Instagram dan Facebook memakai `META_PAGE_TOKEN` yang sama, dan versi Graph API
+(`META_GRAPH_VERSION`, default `v19.0`) dipakai bersama oleh importer dan
+pengirim balasan. Gunakan **Page Access Token jangka panjang** agar balasan
+tidak berhenti saat token sementara kedaluwarsa.
+
+Batasan:
+
+- Balasan Instagram hanya bisa dikirim ke komentar tingkat atas; balasan untuk
+  sebuah reply akan ditempelkan ke komentar tingkat atasnya. Komentar
+  tersembunyi dan komentar pada siaran langsung tidak dapat dibalas.
+- Facebook hanya bisa membalas komentar yang masih ada dan mengizinkan balasan
+  dari Page. Komentar yang sudah dihapus atau dibatasi akan ditandai gagal
+  permanen agar tidak diulang terus-menerus.
+- Satu tanggapan hanya memiliki satu pengiriman per platform (unique index),
+  job tidak pernah mengirim ulang status `sent`, dan tombol **Kirim ulang**
+  ditolak untuk pengiriman yang sudah terkirim.
+- Retry otomatis untuk timeout dapat menghasilkan balasan ganda bila Meta
+  sebenarnya sudah menerima balasan pertama; ini keterbatasan API yang tidak
+  menyediakan idempotency key untuk komentar.
+
+Variabel `.env` terkait: `SOCIAL_REPLY_ENABLED`, `SOCIAL_REPLY_TRIES`,
+`SOCIAL_REPLY_TIMEOUT`, `META_PAGE_ID`, `META_PAGE_TOKEN`, dan
+`META_GRAPH_VERSION`.
+
+Penting:
+
+- Queue worker wajib aktif dan memproses antrean `default`, misalnya
+  `php artisan queue:listen --queue=broadcasts,default`.
+- Jangan menaruh token di log atau Audit Log; token hanya dibaca dari `.env`.
+- Balasan sendiri yang terambil lagi oleh `social:import` dilewati sebagai
+  **akun sendiri** (`own_account`, `from.id` = `META_PAGE_ID`) atau **balasan
+  sendiri** (`own_reply`, ID sama dengan `platform_reply_id` tersimpan),
+  sehingga tidak menjadi laporan baru.
+
+Setelah mengubah `.env`, jalankan `php artisan config:clear` (dan
+`config:cache` di produksi) lalu mulai ulang queue worker.
+
 ## Pemecahan masalah
 
 | Gejala                                                 | Penyebab                                                                                                    | Solusi                                                                                                                                                                                                       |
@@ -643,3 +716,70 @@ Health check koneksi Redis:
 - `php artisan redis:health`
 
 Migrasi dari driver database ke Redis tidak menghapus tabel lama (`cache`, `jobs`, `sessions`, dll.); tabel tersebut dibiarkan sebagai cadangan.
+
+## Jadwal Operator
+
+Menu **Jadwal Operator** (admin) berisi empat tab: Jadwal Mingguan, Pengajuan Cuti, Hari Libur, dan Log Login. Operator memiliki satu menu **Jadwal Saya** yang memuat kalender, pengajuan cuti, dan riwayat pengajuan.
+
+### Aturan jam piket
+
+Jam piket disimpan di `config/duty_schedule.php` (bukan di komponen frontend), dengan zona waktu `Asia/Jakarta`:
+
+- Senin–Kamis: 07:30–16:00
+- Jumat: 07:30–16:30
+- Sabtu–Minggu: tidak ada jadwal (kolom nonaktif)
+
+Satu tanggal hanya boleh punya satu operator. Aturan ini dijaga oleh unique index `duty_schedules.date`, validasi di backend, dan lock Redis per tanggal (`Cache::lock`) saat admin menetapkan/mengganti operator.
+
+### Cuti/izin dan konflik
+
+- Operator mengajukan cuti, sakit, izin, dinas luar, atau lainnya; admin menyetujui/menolak.
+- Operator yang cutinya **disetujui** tidak bisa dijadwalkan pada tanggal tersebut. Pengajuan **pending** hanya memberi peringatan kuning dan tetap bisa dijadwalkan setelah konfirmasi.
+- Bila cuti disetujui padahal operator sudah terjadwal, jadwal **tidak dihapus**. Statusnya menjadi `conflict` (merah, "perlu pengganti"), admin mendapat notifikasi, dan admin memilih pengganti.
+- Penolakan pengajuan wajib menyertakan catatan alasan.
+
+### Kalender operator dan pengajuan cuti
+
+Halaman **Jadwal Saya** (`/dashboard/operator/duty-schedule`) menampilkan kalender bulanan dengan minggu dimulai Senin:
+
+- hari piket milik operator yang login disorot dengan jam piket (Jumat 07:30–16:30, hari lain 07:30–16:00),
+- hari libur berwarna merah beserta namanya, konflik jadwal ditandai "perlu pengganti",
+- cuti/izin milik sendiri: hijau (disetujui), kuning (menunggu), abu-abu (ditolak/dibatalkan),
+- nama operator lain yang bertugas ditampilkan tanpa detail cutinya. Sembunyikan namanya dengan `DUTY_CALENDAR_SHOW_OTHER_OPERATORS=false`.
+
+Data satu bulan diambil dari endpoint JSON `GET /dashboard/operator/duty-calendar?month=YYYY-MM` dan di-cache per bulan (`duty:calendar:{YYYY-MM}`); halaman awal tetap dirender lewat Inertia. Klik sel membuka ringkasan hari, klik kanan (atau tombol ⋯ untuk layar sentuh) membuka menu "Ajukan cuti/izin pada tanggal ini" / "Lihat detail".
+
+Tombol **Ajukan Cuti** di kanan atas halaman juga membuka modal yang sama. Modal memakai form dan validasi backend yang sama, menghitung hari kerja efektif (akhir pekan dan hari libur tidak dihitung), dan menampilkan pesan validasi dari server.
+
+Panel **Riwayat Pengajuan** di bawah kalender menampilkan pengajuan milik operator yang login, terbaru di atas, dengan paginasi "Muat lebih banyak", filter status/jenis, lampiran, catatan admin, dan waktu diajukan/diputuskan. Klik item (atau chip cuti di kalender) membuka dialog detail; pengajuan `pending` dapat dibatalkan dari dialog itu. Daftar dan kalender ikut diperbarui lewat event realtime `duty.schedule.changed` saat admin menyetujui/menolak. Halaman lama `/dashboard/operator/leave-requests` diarahkan ke `/dashboard/operator/duty-schedule#riwayat-pengajuan`, sehingga tautan notifikasi atau bookmark lama tetap bekerja.
+
+Aturan tanggal yang ditegakkan di backend (bukan hanya UI):
+
+- tanggal mulai harus hari kerja dan bukan hari libur,
+- tanggal lampau hanya untuk jenis **Sakit** (lapor susulan); jenis lain ditolak,
+- rentang yang tumpang tindih dengan pengajuan aktif lain ditolak,
+- pengajuan selalu tercatat atas nama operator yang login.
+
+### Hari libur
+
+Hari libur dikelola admin di tab **Hari Libur** (tabel `holidays`: tanggal, nama, jenis `nasional`/`cuti_bersama`/`kustom`). Tidak ada seed tanggal libur bawaan karena daftar resmi berubah tiap tahun: isi manual dari SKB 3 Menteri tentang Hari Libur Nasional dan Cuti Bersama (situs resmi Kementerian Ketenagakerjaan/Setkab) atau surat keputusan internal. Menandai tanggal sebagai libur akan menandai jadwal yang sudah ada sebagai konflik, bukan menghapusnya.
+
+### Log login operator
+
+Listener `App\Listeners\RecordOperatorLogin` memakai event `Login` bawaan Laravel dan mencatat login operator ke `operator_login_logs` (status `is_on_duty` dan `late_minutes` dihitung dari jadwal dan `DUTY_LATE_TOLERANCE_MINUTES`). Command `duty:notify-missing-logins` dijalankan setiap lima menit pada hari kerja 07:30–17:00 untuk memberi tahu admin bila operator piket belum login melewati toleransi.
+
+### Redis dan antrean
+
+- Cache: jadwal mingguan (`duty:week:*`), hari libur per tahun (`duty:holidays:*`), cuti disetujui per bulan (`duty:leaves:*`), kalender operator per bulan (`duty:calendar:*`), dan data harian "bertugas hari ini" (`duty:today:*`) dengan TTL sampai akhir hari. Semua pembacaan jatuh kembali ke database bila cache kosong. Perubahan jadwal, cuti (termasuk pengajuan baru), dan hari libur otomatis menghapus cache terkait.
+- Lock: `duty:lock:{tanggal}` mencegah dua admin menimpa jadwal yang sama.
+- Notifikasi dikirim lewat antrean `notifications`; event papan jadwal lewat antrean `broadcasts`. Karena itu `queue:work redis --queue=default,notifications,broadcasts` dan `php artisan reverb:start` wajib aktif agar notifikasi dan papan jadwal ter-update realtime.
+- Setelah mengubah jadwal/cuti/libur lewat aplikasi, cache diinvalidasi otomatis. Untuk membersihkan manual: `php artisan cache:clear`.
+
+### Perintah terkait
+
+```bash
+php artisan migrate                 # membuat tabel jadwal, cuti, libur, log login
+php artisan duty:notify-missing-logins
+php artisan queue:work redis --queue=default,notifications,broadcasts --tries=3
+php artisan reverb:start
+```

@@ -84,7 +84,10 @@ test('round robin leaves ticket without pic and notifies admin when no operator 
 
     expect($ticket->assigned_to)->toBeNull();
 
-    $notification = $admin->notifications()->first();
+    // Notifikasi lain (mis. laporan_masuk) bisa dibuat lebih dulu dengan UUID acak,
+    // jadi cari berdasarkan jenisnya, bukan urutan baris.
+    $notification = $admin->notifications()->get()
+        ->first(fn ($item): bool => ($item->data['type'] ?? null) === 'tiket_tanpa_pic');
 
     expect($notification)->not->toBeNull()
         ->and($notification->data['type'])->toBe('tiket_tanpa_pic');

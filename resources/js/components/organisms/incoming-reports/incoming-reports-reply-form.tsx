@@ -1,16 +1,18 @@
+import { SocialPlatformIcon, socialPlatformLabel, type SocialPlatform } from '@/components/atoms/social-platform-icon';
+import { ConflictBanner } from '@/components/molecules/incoming-reports-conflict-banner';
+import { IncomingReportsPresenceBar } from '@/components/molecules/incoming-reports-presence-bar';
 import { InputDataAttachmentField as AttachmentField } from '@/components/molecules/input-data-attachment-field';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useInputDataAttachments as useAttachments } from '@/hooks/use-input-data-attachments';
 import { PresenceMember, type ReplyConflict, type Status } from '@/types/incoming-reports';
 import { useForm } from '@inertiajs/react';
-import { LoaderCircle, Send } from 'lucide-react';
+import { AlertTriangle, LoaderCircle, Send } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ConflictBanner } from '@/components/molecules/incoming-reports-conflict-banner';
-import { IncomingReportsPresenceBar } from '@/components/molecules/incoming-reports-presence-bar';
 
 const DOUBLE_SUBMIT_WINDOW_MS = 1000;
 
@@ -36,6 +38,7 @@ interface ReplyFormProps {
     viewers?: PresenceMember[];
     currentUserId: number;
     typingNames?: string[] | null | undefined;
+    socialPlatform?: SocialPlatform | null;
 }
 
 export function IncomingReportsReplyForm({
@@ -55,16 +58,21 @@ export function IncomingReportsReplyForm({
     viewers = [],
     currentUserId,
     typingNames,
+    socialPlatform = null,
 }: ReplyFormProps) {
     const defaultType = hasResponAwal || ticketStatus !== 'baru' ? 'respon_substantif' : 'respon_awal';
     const formRef = useRef<HTMLDivElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const lastSubmitAt = useRef(0);
+    /** Kunci sinkron: mencegah klik ganda walau state `processing` belum sempat berubah. */
+    const submittingRef = useRef(false);
     const { handleFileSelection, removeFile } = useAttachments();
 
     const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
     /** true saat pengguna harus mengonfirmasi ulang karena ada balasan dari petugas lain. */
     const [confirming, setConfirming] = useState(false);
+    /** true saat pengguna harus meninjau pratinjau balasan yang akan tampil publik. */
+    const [socialConfirming, setSocialConfirming] = useState(false);
 
     const { data, setData, post, processing, errors, reset, clearErrors } = useForm({
         response_type: defaultType,
@@ -72,6 +80,7 @@ export function IncomingReportsReplyForm({
         response_attachments: [] as File[],
         idempotency_key: idempotencyKey,
         expected_version: expectedVersion,
+        send_to_social: Boolean(socialPlatform),
     });
 
     useEffect(() => {
@@ -84,6 +93,8 @@ export function IncomingReportsReplyForm({
         const key = newIdempotencyKey();
         setIdempotencyKey(key);
         setConfirming(false);
+        setSocialConfirming(false);
+        submittingRef.current = false;
 
         setData({
             response_type: defaultType,
@@ -91,6 +102,7 @@ export function IncomingReportsReplyForm({
             response_attachments: [],
             idempotency_key: key,
             expected_version: expectedVersion,
+            send_to_social: Boolean(socialPlatform),
         });
         clearErrors();
         onDismissConflict();
@@ -122,10 +134,14 @@ export function IncomingReportsReplyForm({
     const handleChange = useCallback(
         (value: string) => {
             setData('response_message', value);
+            // Pratinjau publik harus selalu mengikuti teks terbaru.
+            setSocialConfirming(false);
             onTyping();
         },
         [setData, onTyping],
     );
+
+    const isPublicReply = Boolean(socialPlatform && data.send_to_social);
 
     if (!open) {
         return null;
@@ -134,7 +150,7 @@ export function IncomingReportsReplyForm({
     const handleSubmit = () => {
         // Guard double click / koneksi lambat: abaikan submit kedua dalam < 1 detik.
         const now = Date.now();
-        if (processing || now - lastSubmitAt.current < DOUBLE_SUBMIT_WINDOW_MS) {
+        if (processing || submittingRef.current || now - lastSubmitAt.current < DOUBLE_SUBMIT_WINDOW_MS) {
             return;
         }
 
@@ -146,7 +162,16 @@ export function IncomingReportsReplyForm({
             return;
         }
 
+        // Balasan yang juga tampil di media sosial bersifat publik: tampilkan
+        // pratinjau sekali lagi sebelum benar-benar dikirim.
+        if (isPublicReply && !socialConfirming && data.response_message.trim() !== '') {
+            setSocialConfirming(true);
+
+            return;
+        }
+
         lastSubmitAt.current = now;
+        submittingRef.current = true;
 
         post(route(`${routePrefix}.incoming-reports.responses.store`, { ticket: ticketId }), {
             forceFormData: true,
@@ -154,6 +179,7 @@ export function IncomingReportsReplyForm({
             onSuccess: () => {
                 // Kunci baru supaya percobaan berikutnya tidak tertabrak replay.
                 setIdempotencyKey(newIdempotencyKey());
+                setSocialConfirming(false);
                 reset();
                 onDismissConflict();
                 onSuccess();
@@ -170,6 +196,9 @@ export function IncomingReportsReplyForm({
                     position: 'bottom-right',
                 });
             },
+            onFinish: () => {
+                submittingRef.current = false;
+            },
         });
     };
 
@@ -177,6 +206,7 @@ export function IncomingReportsReplyForm({
         reset();
         clearErrors();
         setConfirming(false);
+        setSocialConfirming(false);
         onDismissConflict();
         onCancel();
     };
@@ -257,12 +287,76 @@ export function IncomingReportsReplyForm({
                 onPreview={(file) => onPreviewFile(file, data.response_attachments)}
             />
 
+            {socialPlatform && (
+                <div className="bg-muted/40 flex items-start gap-3 rounded-lg border p-3">
+                    <Checkbox
+                        id="send-to-social"
+                        checked={data.send_to_social}
+                        onCheckedChange={(checked) => {
+                            setData('send_to_social', Boolean(checked));
+
+                            if (!checked) {
+                                setSocialConfirming(false);
+                            }
+                        }}
+                        className="mt-0.5"
+                    />
+                    <div className="space-y-1">
+                        <Label htmlFor="send-to-social" className="flex cursor-pointer items-center gap-1.5 text-sm font-medium">
+                            <SocialPlatformIcon platform={socialPlatform} className="size-4" />
+                            <span>Kirim juga sebagai balasan di {socialPlatformLabel(socialPlatform)}</span>
+                        </Label>
+                        <p className="text-muted-foreground text-xs">
+                            Balasan ini akan tampil secara <strong>publik</strong> di bawah komentar asli pada {socialPlatformLabel(socialPlatform)}.
+                        </p>
+                    </div>
+                </div>
+            )}
+
+            {socialConfirming && socialPlatform && (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+                    <p className="flex items-center gap-1.5 font-medium text-amber-700 dark:text-amber-400">
+                        <AlertTriangle className="size-4 shrink-0" />
+                        Balasan ini akan tampil publik di {socialPlatformLabel(socialPlatform)}
+                    </p>
+                    <p className="text-muted-foreground mt-1 text-xs">Periksa kembali isi balasan. Setelah dikirim, siapa pun dapat membacanya.</p>
+                    <blockquote className="bg-background mt-2 max-h-32 overflow-y-auto rounded border p-2 text-xs whitespace-pre-wrap">
+                        {data.response_message}
+                    </blockquote>
+                </div>
+            )}
+
             <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:items-center">
                 <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={handleCancel} disabled={processing}>
                     Batal
                 </Button>
 
-                {confirming ? (
+                {socialConfirming && socialPlatform ? (
+                    <>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            className="w-full sm:w-auto"
+                            onClick={() => setSocialConfirming(false)}
+                            disabled={processing}
+                        >
+                            Kembali periksa
+                        </Button>
+                        <Button type="button" className="w-full sm:w-auto" onClick={handleSubmit} disabled={processing}>
+                            {processing ? (
+                                <>
+                                    <LoaderCircle className="mr-2 size-4 animate-spin" />
+                                    Mengirim...
+                                </>
+                            ) : (
+                                <>
+                                    <Send className="mr-2 size-4" />
+                                    Ya, kirim ke {socialPlatformLabel(socialPlatform)}
+                                </>
+                            )}
+                        </Button>
+                    </>
+                ) : confirming ? (
                     <>
                         <span className="text-muted-foreground text-xs sm:self-center sm:text-right">
                             Yakin tetap mengirim? Balasan baru sudah masuk dari petugas lain.
