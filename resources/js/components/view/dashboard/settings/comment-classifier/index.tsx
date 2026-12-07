@@ -1,5 +1,6 @@
 import InputError from '@/components/atoms/input-error';
 import { SocialImportCard } from '@/components/organisms/settings/social-import-card';
+import { YouTubeConnectionCard } from '@/components/organisms/settings/youtube-connection-card';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -9,7 +10,7 @@ import { Textarea } from '@/components/ui/textarea';
 import AppLayout from '@/layouts/app-layout';
 import SettingsLayout from '@/layouts/settings/layout';
 import { type BreadcrumbItem } from '@/types';
-import { type SocialImportStatusMap } from '@/types/settings';
+import { type SocialImportStatusMap, type YouTubeConnectionSummary } from '@/types/settings';
 import type { FormDataConvertible } from '@inertiajs/core';
 import { Head, router, usePage } from '@inertiajs/react';
 import { LoaderCircle } from 'lucide-react';
@@ -45,7 +46,13 @@ export default function CommentClassifierSettingsView() {
         rules: rawRules,
         errors,
         importStatuses,
-    } = usePage<{ rules?: CommentClassifierRules; errors?: Record<string, string>; importStatuses?: Partial<SocialImportStatusMap> | null }>().props;
+        youtubeConnection,
+    } = usePage<{
+        rules?: CommentClassifierRules;
+        errors?: Record<string, string>;
+        importStatuses?: Partial<SocialImportStatusMap> | null;
+        youtubeConnection?: YouTubeConnectionSummary | null;
+    }>().props;
     const rules = rawRules;
     const [minLength, setMinLength] = useState(rules?.min_length ?? 10);
     const [minWords, setMinWords] = useState(rules?.min_words ?? 3);
@@ -217,6 +224,7 @@ export default function CommentClassifierSettingsView() {
             <Head title="Klasifikasi Komentar" />
             <SettingsLayout title="Klasifikasi Komentar" description="Atur kata kunci klasifikasi komentar media sosial.">
                 <div className="space-y-6">
+                    <YouTubeConnectionCard connection={youtubeConnection} oauthError={errors?.youtube_oauth} />
                     <SocialImportCard initialStatuses={importStatuses} />
                     <Card>
                         <CardHeader>

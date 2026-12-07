@@ -2,9 +2,9 @@
 
 namespace App\Events;
 
-use App\Enums\SocialReplyStatus;
 use App\Models\SocialReplyDelivery;
 use App\Models\Ticket;
+use App\Services\Social\DeliveryStatus;
 use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PresenceChannel;
@@ -43,9 +43,7 @@ class TicketResponseSocialStatusUpdated implements ShouldBroadcastNow
      */
     public function broadcastWith(): array
     {
-        $status = $this->delivery->status instanceof SocialReplyStatus
-            ? $this->delivery->status->value
-            : (string) $this->delivery->status;
+        $status = DeliveryStatus::value($this->delivery) ?? (string) $this->delivery->status;
 
         return [
             'ticket_id' => $this->ticket->id,
@@ -59,6 +57,8 @@ class TicketResponseSocialStatusUpdated implements ShouldBroadcastNow
                 'last_error_code' => $this->delivery->last_error_code,
                 'last_error_message' => $this->delivery->last_error_message,
                 'sent_at' => $this->delivery->sent_at?->toIso8601String(),
+                'queued_at' => $this->delivery->queued_at?->toIso8601String(),
+                'last_attempt_at' => $this->delivery->last_attempt_at?->toIso8601String(),
                 'attempts' => (int) $this->delivery->attempts,
             ],
         ];

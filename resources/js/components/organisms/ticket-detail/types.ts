@@ -12,12 +12,23 @@ export interface TicketAttachmentItem {
 export interface SocialDeliveryInfo {
     id: number;
     platform: 'instagram' | 'facebook' | 'youtube' | string;
-    status: 'pending' | 'sent' | 'failed' | 'skipped' | string;
+    status: 'pending' | 'sending' | 'sent' | 'failed' | 'skipped' | 'stuck' | string;
     platform_reply_id?: string | null;
+    external_url?: string | null;
     last_error_code?: string | null;
     last_error_message?: string | null;
     sent_at?: string | null;
+    queued_at?: string | null;
+    last_attempt_at?: string | null;
     attempts?: number;
+}
+
+export interface DeliveredResponseInfo {
+    id: number;
+    status: 'pending' | 'sending' | 'sent' | 'failed' | 'skipped' | 'stuck' | string | null;
+    platform?: string | null;
+    sent_at?: string | null;
+    error?: string | null;
 }
 
 export interface TicketResponseEntry {
@@ -28,6 +39,12 @@ export interface TicketResponseEntry {
     user_name: string;
     is_reporter?: boolean;
     is_system?: boolean;
+    is_internal?: boolean;
+    source_response_id?: number | null;
+    source_flagged?: boolean;
+    delivered_at?: string | null;
+    delivered_by?: string | null;
+    delivered_response?: DeliveredResponseInfo | null;
     sent_at: string | null;
     created_at?: string;
     email_status?: 'pending' | 'sent' | 'failed' | 'bounced' | 'skipped' | null;

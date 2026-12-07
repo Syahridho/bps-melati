@@ -259,7 +259,7 @@ class DutyScheduleController extends Controller
      */
     private function leavePayload(LeaveRequest $leave): array
     {
-        return [
+        return array_merge([
             'id' => $leave->id,
             'user_id' => $leave->user_id,
             'operator_name' => $leave->user?->name,
@@ -269,14 +269,13 @@ class DutyScheduleController extends Controller
             'end_date' => $leave->end_date->toDateString(),
             'days' => (int) $leave->start_date->diffInDays($leave->end_date) + 1,
             'reason' => $leave->reason,
-            'has_attachment' => filled($leave->attachment_path),
             'status' => $leave->status->value,
             'status_label' => $leave->status->label(),
             'reviewer_name' => $leave->reviewer?->name,
             'reviewed_at' => $leave->reviewed_at?->toIso8601String(),
             'review_note' => $leave->review_note,
             'created_at' => $leave->created_at?->toIso8601String(),
-        ];
+        ], $this->leaveRequests->attachmentMetadata($leave));
     }
 
     private function resolveDate(mixed $value): ?Carbon

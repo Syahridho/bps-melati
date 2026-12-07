@@ -34,12 +34,14 @@ class InstagramCommentReplier implements SocialCommentReplier
         }
 
         $version = trim((string) config('services.meta.graph_version', 'v19.0'));
-        $timeout = max(5, (int) config('services.social_import.reply.timeout', 20));
+        $timeout = max(5, (int) config('services.social_import.reply.timeout', 15));
+        $connectTimeout = max(2, (int) config('services.social_import.reply.connect_timeout', 5));
         $url = "https://graph.facebook.com/{$version}/{$externalCommentId}/replies";
 
         try {
             $response = Http::withToken($token)
                 ->asForm()
+                ->connectTimeout($connectTimeout)
                 ->timeout($timeout)
                 ->post($url, [
                     'message' => $message,

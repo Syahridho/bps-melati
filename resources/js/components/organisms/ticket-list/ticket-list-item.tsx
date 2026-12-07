@@ -1,4 +1,5 @@
 import { TicketFlagButton } from '@/components/molecules/ticket-flag-button';
+import { TicketClaimButton } from '@/components/organisms/incoming-reports/ticket-claim-button';
 import type { TicketListEntry } from '@/components/organisms/ticket-list/types';
 import { Badge } from '@/components/ui/badge';
 import { assignmentModeLabel, classificationLabel, classificationVariant, formatDate, statusLabel } from '@/lib/incoming-reports-utils';
@@ -89,7 +90,9 @@ export const TicketListItem = memo(function TicketListItem({ ticket, isPopoverOp
                 </Link>
 
                 {/* Right column: flag button + time (Laporan Masuk reference layout) */}
-                <div className="flex shrink-0 flex-col items-end pt-1">
+                <div className="flex shrink-0 flex-col items-end gap-1 pt-1">
+                    {ticket.can_claim && <TicketClaimButton ticketId={ticket.id} compact />}
+
                     {ticket.tandai_route ? (
                         <TicketFlagButton
                             ticket={{

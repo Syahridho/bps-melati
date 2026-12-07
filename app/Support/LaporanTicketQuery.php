@@ -33,6 +33,7 @@ class LaporanTicketQuery
                 $query->where('created_at', '>=', $filter->from.' 00:00:00')
                     ->where('created_at', '<=', $filter->to.' 23:59:59');
             })
+            ->filterByChannels($filter->channels)
             ->tap(LaporanFilterQuery::searchClosure($filter->search));
     }
 }

@@ -25,6 +25,19 @@ export interface NavItem {
     activePrefix?: string;
 }
 
+export interface DeliveryHealth {
+    worker_active: boolean;
+    heartbeat_at: string | null;
+    pending_jobs: number;
+    oldest_pending_at: string | null;
+    failed_jobs: number;
+    stuck: number;
+    failed: number;
+    affected: number;
+    threshold_minutes: number;
+    url: string;
+}
+
 export interface SharedData {
     name: string;
     quote: { message: string; author: string };
@@ -34,6 +47,7 @@ export interface SharedData {
     audit_log_badge?: number;
     notifications_unread_count?: number;
     vapid_public_key?: string;
+    delivery_health?: DeliveryHealth | null;
     [key: string]: unknown;
 }
 

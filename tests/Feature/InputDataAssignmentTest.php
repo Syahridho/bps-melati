@@ -1,14 +1,17 @@
 <?php
 
 use App\Enums\AssignmentMode;
+use App\Enums\DutyStatus;
 use App\Enums\UserRole;
 use App\Events\LaporanChanged;
 use App\Models\Channel;
+use App\Models\DutySchedule;
 use App\Models\Setting;
 use App\Models\Ticket;
 use App\Models\TicketAssignmentLog;
 use App\Models\User;
 use App\Services\TicketAssignmentService;
+use App\Support\DutyCache;
 use Illuminate\Support\Facades\Event;
 
 use function Pest\Laravel\actingAs;
@@ -19,6 +22,19 @@ function inputDataAssignmentChannel(): Channel
         ['slug' => 'website'],
         ['name' => 'Website', 'is_active' => true]
     );
+}
+
+function makeInputDataAssignmentOperatorOnDuty(User $operator): void
+{
+    $today = DutyCache::today()->toDateString();
+
+    DutySchedule::factory()
+        ->forOperator($operator)
+        ->onDate($today)
+        ->state(['status' => DutyStatus::Active->value])
+        ->create();
+
+    DutyCache::forgetToday($today);
 }
 
 test('operator pembuat input data otomatis menjadi PIC, melewati round robin, tercatat di riwayat, dan dispatch event sekali', function () {
@@ -214,7 +230,7 @@ test('detail input data mengirim props penugasan dan otorisasi sesuai role', fun
         );
 });
 
-test('pembatasan balasan: PIC dan admin boleh membalas, operator lain ditolak 403, tiket tanpa PIC tetap bebas', function () {
+test('pembatasan balasan: PIC dan admin boleh membalas, operator non-PIC tanpa tugas ditolak 403', function () {
     Setting::set('assignment_mode', AssignmentMode::Free->value);
 
     $admin = User::factory()->create(['role' => UserRole::Admin, 'is_active' => true]);
@@ -256,7 +272,8 @@ test('pembatasan balasan: PIC dan admin boleh membalas, operator lain ditolak 40
 
     expect($ticketWithPic->responses()->count())->toBe(2);
 
-    // Tiket tanpa PIC (setelah PIC dilepas pada mode free) tetap boleh dibalas operator
+    // Tiket tanpa PIC pun tetap ditolak untuk operator yang bukan PIC dan tidak
+    // bertugas hari ini; ia boleh membaca bila aturan akses mengizinkan.
     actingAs($admin)->post(route('dashboard.admin.input-data.store'), [
         'classification' => 'aspirasi',
         'title' => 'Tiket tanpa PIC',
@@ -270,11 +287,11 @@ test('pembatasan balasan: PIC dan admin boleh membalas, operator lain ditolak 40
     actingAs($other)
         ->post(route('dashboard.operator.incoming-reports.responses.store', $unassignedTicket), [
             'response_type' => 'respon_awal',
-            'response_message' => 'Balasan operator pada tiket tanpa PIC.',
+            'response_message' => 'Percobaan balas operator non-PIC pada tiket tanpa PIC.',
         ])
-        ->assertRedirect();
+        ->assertForbidden();
 
-    expect($unassignedTicket->responses()->count())->toBe(1);
+    expect($unassignedTicket->responses()->count())->toBe(0);
 });
 
 test('hanya admin yang boleh mengubah atau melepas PIC, dan lepas PIC mengembalikan aturan balasan tanpa PIC', function () {
@@ -283,6 +300,9 @@ test('hanya admin yang boleh mengubah atau melepas PIC, dan lepas PIC mengembali
     $admin = User::factory()->create(['role' => UserRole::Admin, 'is_active' => true]);
     $pic = User::factory()->create(['role' => UserRole::Operator, 'is_active' => true, 'is_available' => true]);
     $other = User::factory()->create(['role' => UserRole::Operator, 'is_active' => true, 'is_available' => true]);
+
+    // Operator yang bertugas hari ini tetap boleh membalas tiket tanpa PIC.
+    makeInputDataAssignmentOperatorOnDuty($pic);
 
     actingAs($pic)->post(route('dashboard.operator.input-data.store'), [
         'classification' => 'pengaduan',

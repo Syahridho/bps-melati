@@ -612,11 +612,14 @@ Cara kerja:
    `social_reply_deliveries` berstatus `pending` dibuat dan
    `SendSocialReplyJob` diantrekan. Pengiriman tidak pernah dilakukan di dalam
    request HTTP, sehingga tanggapan tetap tersimpan bila platform gagal.
-3. Status di Riwayat Tanggapan berubah menjadi **Terkirim**, **Menunggu**, atau
-   **Gagal**. Kegagalan permanen (komentar dihapus/tersembunyi, token tidak
-   valid, izin kurang, komentar siaran langsung) tidak diulang otomatis;
-   gunakan tombol **Kirim ulang**. Gangguan sementara (rate limit, 5xx,
-   timeout) diulang dengan backoff.
+3. Status di Riwayat Tanggapan berubah menjadi **Menunggu** (baru masuk
+   antrean), **Mengirim**, **Terkirim**, **Macet**, atau **Gagal**. Tanggapan
+   berstatus `pending`/`sending` yang lebih lama dari
+   `SOCIAL_REPLY_STUCK_AFTER_MINUTES` (default 2 menit) ditampilkan sebagai
+   **Macet** tanpa mengubah data lama. Kegagalan permanen (komentar
+   dihapus/tersembunyi, token tidak valid, izin kurang, komentar siaran
+   langsung) tidak diulang otomatis; gunakan tombol **Kirim ulang**. Gangguan
+   sementara (rate limit, 5xx, timeout) diulang dengan backoff.
 
 Platform yang didukung:
 
@@ -628,8 +631,9 @@ Platform yang didukung:
   *Ready for testing* atau *Live*). ID komentar dipakai apa adanya, yaitu
   `{id-postingan}_{id-komentar}` dari `tickets.external_id`; jangan dipotong.
   Balasan yang tercatat di Facebook berasal dari `META_PAGE_ID`.
-- **YouTube** — belum tersedia. Memerlukan OAuth 2.0 dengan scope
-  `youtube.force-ssl` (bukan API key).
+- **YouTube** — `POST /youtube/v3/comments?part=snippet` melalui OAuth 2.0
+  dengan scope `youtube.force-ssl` (bukan API key). Lihat bagian OAuth YouTube
+  di bawah untuk menghubungkan channel.
 
 Instagram dan Facebook memakai `META_PAGE_TOKEN` yang sama, dan versi Graph API
 (`META_GRAPH_VERSION`, default `v19.0`) dipakai bersama oleh importer dan
@@ -646,19 +650,33 @@ Batasan:
   permanen agar tidak diulang terus-menerus.
 - Satu tanggapan hanya memiliki satu pengiriman per platform (unique index),
   job tidak pernah mengirim ulang status `sent`, dan tombol **Kirim ulang**
-  ditolak untuk pengiriman yang sudah terkirim.
+  ditolak untuk pengiriman yang sudah terkirim atau masih diproses.
+- Komentar publik yang sudah terlanjur terkirim ke YouTube **tidak dihapus oleh
+  aplikasi**; hapus manual lewat YouTube Studio (komentar > ikon tiga titik >
+  Hapus). Melati hanya menghentikan pengiriman berikutnya.
 - Retry otomatis untuk timeout dapat menghasilkan balasan ganda bila Meta
   sebenarnya sudah menerima balasan pertama; ini keterbatasan API yang tidak
   menyediakan idempotency key untuk komentar.
 
 Variabel `.env` terkait: `SOCIAL_REPLY_ENABLED`, `SOCIAL_REPLY_TRIES`,
-`SOCIAL_REPLY_TIMEOUT`, `META_PAGE_ID`, `META_PAGE_TOKEN`, dan
+`SOCIAL_REPLY_TIMEOUT`, `SOCIAL_REPLY_CONNECT_TIMEOUT`, `SOCIAL_REPLY_JOB_TIMEOUT`,
+`SOCIAL_REPLY_BACKOFF_1..3`, `SOCIAL_REPLY_STUCK_AFTER_MINUTES`,
+`SOCIAL_REPLY_NOTIFY_STUCK`, `META_PAGE_ID`, `META_PAGE_TOKEN`, dan
 `META_GRAPH_VERSION`.
 
 Penting:
 
-- Queue worker wajib aktif dan memproses antrean `default`, misalnya
-  `php artisan queue:listen --queue=broadcasts,default`.
+- Queue worker wajib aktif dan memproses antrean `default,notifications,broadcasts`,
+  misalnya `php artisan queue:work --queue=default,notifications,broadcasts --tries=3 --timeout=60`.
+  Jangan memakai `queue:listen` tanpa `--timeout`: setiap job dijalankan sebagai
+  proses anak dan dimatikan setelah 60 detik, sehingga job yang lambat tampak
+  "Menunggu" selamanya.
+- Scheduler (`php artisan schedule:work` atau cron `schedule:run`) menjalankan
+  `social:mark-stuck-replies` tiap menit untuk menandai tanggapan macet dan
+  memberi tahu admin sekali per tanggapan. `queue:heartbeat` menulis heartbeat
+  worker; admin dapat memeriksa `/dashboard/admin/queue-health`.
+- Banner **Pengiriman balasan tertunda** muncul di Laporan Masuk/Input Data
+  bila worker tidak aktif atau ada tanggapan macet/gagal, dengan tautan filter.
 - Jangan menaruh token di log atau Audit Log; token hanya dibaca dari `.env`.
 - Balasan sendiri yang terambil lagi oleh `social:import` dilewati sebagai
   **akun sendiri** (`own_account`, `from.id` = `META_PAGE_ID`) atau **balasan
@@ -768,6 +786,15 @@ Hari libur dikelola admin di tab **Hari Libur** (tabel `holidays`: tanggal, nama
 
 Listener `App\Listeners\RecordOperatorLogin` memakai event `Login` bawaan Laravel dan mencatat login operator ke `operator_login_logs` (status `is_on_duty` dan `late_minutes` dihitung dari jadwal dan `DUTY_LATE_TOLERANCE_MINUTES`). Command `duty:notify-missing-logins` dijalankan setiap lima menit pada hari kerja 07:30–17:00 untuk memberi tahu admin bila operator piket belum login melewati toleransi.
 
+### Hak kirim balasan ke pelapor & tanggapan internal
+
+Keputusan apakah sebuah balasan dikirim ke pelapor atau hanya disimpan sebagai catatan internal ditentukan sepenuhnya di server oleh `App\Services\ReplyDeliveryPolicy`:
+
+- **Admin**: selalu boleh mengirim balasan ke pelapor (kanal sosial media dan/atau email).
+- **Operator bertugas hari ini** (baris `duty_schedules` tanggal hari ini `Asia/Jakarta` berstatus `active`): boleh mengirim balasan ke pelapor pada laporan siapa pun PIC-nya dan pada mode penugasan apa pun, termasuk mengirim catatan internal PIC lain ke pelapor. Hak ini mengalahkan aturan mode Claim ("operator lain tidak bisa membalas").
+- **PIC laporan yang tidak bertugas hari ini** (termasuk bila jadwal hari ini berstatus `conflict`): jawaban tetap tersimpan di Riwayat Tanggapan sebagai **catatan internal** (`is_internal = true`), tidak memicu job pengiriman kanal sosial maupun email, dan tidak tampil di halaman pelapor (`/check`).
+- **Operator lain (bukan PIC dan tidak bertugas hari ini)**: ditolak (`403`).
+
 ### Redis dan antrean
 
 - Cache: jadwal mingguan (`duty:week:*`), hari libur per tahun (`duty:holidays:*`), cuti disetujui per bulan (`duty:leaves:*`), kalender operator per bulan (`duty:calendar:*`), dan data harian "bertugas hari ini" (`duty:today:*`) dengan TTL sampai akhir hari. Semua pembacaan jatuh kembali ke database bila cache kosong. Perubahan jadwal, cuti (termasuk pengajuan baru), dan hari libur otomatis menghapus cache terkait.
@@ -783,3 +810,68 @@ php artisan duty:notify-missing-logins
 php artisan queue:work redis --queue=default,notifications,broadcasts --tries=3
 php artisan reverb:start
 ```
+
+### Mode penugasan laporan (Pengaturan > Penugasan)
+
+Mode penugasan dicatat pada setiap laporan saat dibuat sebagai riwayat
+(`tickets.assignment_mode`). Untuk **klaim**, tiket dapat diambil bila tiket tersebut dibuat pada mode
+Claim **atau** mode aktif saat ini Claim. Dengan begitu laporan lama yang
+masih terbuka dan belum ber-PIC dapat diambil setelah admin mengaktifkan mode
+Ambil Tiket, dan tiket Claim yang belum diambil tetap dapat diklaim walau
+mode global sementara diubah. Setelah berhasil diklaim, mode tiket tersebut diperbarui
+menjadi `claim` (satu baris, bukan konversi massal).
+
+- **Keroyokan (Free)**: semua operator boleh membalas; tidak ada PIC.
+- **Ambil Tiket (Claim)**: laporan baru masuk tanpa PIC; operator mengambil
+tiket sendiri dan menjadi PIC-nya. Operator lain tidak bisa membalas,
+kecuali operator yang bertugas hari ini (jadwal `active`) yang tetap boleh
+membalas dan mengirim catatan PIC lain ke pelapor. Tombol **Ambil Tiket**
+tampil di daftar Laporan Masuk dan halaman detail selama laporan belum
+diambil. Klaim bersifat atomik: dua operator yang menekan bersamaan hanya
+menghasilkan satu PIC, yang lain mendapat pesan "Tiket sudah diambil oleh X".
+- **Bergiliran Otomatis (Round Robin)**: laporan baru ditugaskan bergiliran
+ke operator aktif dan tersedia.
+
+Perubahan mode ("Terapkan sekarang" / "Jadwalkan") terbaca langsung dari
+basis data dengan cache Redis yang diinvalidasi. Laporan lama tetap
+menampilkan badge **"Dibuat saat: <mode>"** bila mode tercatatnya berbeda
+dari mode aktif; badge header **Mode** mengikuti mode aktif yang berlaku.
+Konversi mode/PIC massal tidak dilakukan otomatis dan memerlukan konfirmasi
+admin.
+
+Hak kirim balasan ke pelapor mengikuti `ReplyDeliveryPolicy`: admin selalu
+boleh mengirim; operator bertugas hari ini boleh mengirim pada laporan siapa
+pun PIC-nya (termasuk mode Claim); PIC yang tidak bertugas hanya menyimpan
+catatan internal; operator lain ditolak (403). Operator yang tidak bertugas
+pada mode Claim dan belum mengambil tiket tidak boleh mengirim ke pelapor.
+
+## Integrasi Balasan Komentar YouTube (OAuth 2.0)
+
+Impor komentar YouTube memakai `YOUTUBE_API_KEY` (hanya baca), sedangkan membalas komentar dari **Riwayat Tanggapan** mewajibkan OAuth 2.0 atas nama pemilik channel (`https://www.googleapis.com/auth/youtube.force-ssl`).
+
+### 1. Penyiapan Google Cloud Console
+
+1. Buka Google Cloud Console (proyek `melati-social`), pastikan **YouTube Data API v3** aktif.
+2. Pada **OAuth consent screen**, tambahkan scope `https://www.googleapis.com/auth/youtube.force-ssl`. Bila status masih **Testing**, daftarkan akun pemilik channel pada daftar **Test users**.
+3. Buat **OAuth 2.0 Client ID** bertipe **Web application** dan isi **Authorized redirect URIs** persis sama dengan `YOUTUBE_OAUTH_REDIRECT_URI` (perhatikan `127.0.0.1` vs `localhost` harus konsisten; jangan dicampur karena sesi `state` dan redirect Google wajib cocok persis):
+   - Lokal: `http://127.0.0.1:8000/dashboard/admin/integrations/youtube/callback`
+
+### 2. Variabel `.env`
+
+```env
+YOUTUBE_API_KEY=...
+YOUTUBE_CHANNEL_ID=UC...
+YOUTUBE_OAUTH_CLIENT_ID=...
+YOUTUBE_OAUTH_CLIENT_SECRET=...
+YOUTUBE_OAUTH_REDIRECT_URI=http://127.0.0.1:8000/dashboard/admin/integrations/youtube/callback
+YOUTUBE_OAUTH_APP_TESTING=true
+```
+
+### 3. Menghubungkan & Mengoperasikan
+
+1. Jalankan `php artisan migrate` untuk membuat tabel `social_connections` (token disimpan terenkripsi menggunakan `APP_KEY`).
+2. Pastikan queue worker aktif: `php artisan queue:work redis --queue=default,notifications,broadcasts --tries=3`.
+3. Login sebagai **Admin**, buka **Pengaturan > Klasifikasi Komentar**, lalu klik **Hubungkan YouTube** pada kartu **Koneksi YouTube (Balas Komentar)**.
+4. Bila memakai akun **Brand Account**, pilih channel YouTube instansi yang sesuai dengan `YOUTUBE_CHANNEL_ID` saat layar pilihan akun Google muncul.
+5. **Status Testing vs Produksi**: selama OAuth consent screen berstatus **Testing**, refresh token Google kedaluwarsa sekitar **7 hari** sehingga admin perlu mengklik **Hubungkan ulang**. Ubah status ke **In production** (dan verifikasi bila diperlukan) agar token bertahan jangka panjang.
+6. **Kuota API**: setiap pengiriman balasan (`comments.insert`) memakan sekitar **50 unit** dari kuota harian Google Cloud Console (reset tengah malam waktu Pasifik). Jika kuota habis, balasan ditandai gagal sementara dengan pesan yang jelas dan dapat dikirim ulang lewat tombol **Kirim ulang**.

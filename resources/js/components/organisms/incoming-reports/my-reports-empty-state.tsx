@@ -1,14 +1,25 @@
+import { Button } from '@/components/ui/button';
 import { Link } from '@inertiajs/react';
 
 interface MyReportsEmptyStateProps {
     hasActiveFilters: boolean;
     assignmentMode: string;
     incomingHref: string;
+    onResetFilters?: () => void;
 }
 
-export function MyReportsEmptyState({ hasActiveFilters, assignmentMode, incomingHref }: MyReportsEmptyStateProps) {
+export function MyReportsEmptyState({ hasActiveFilters, assignmentMode, incomingHref, onResetFilters }: MyReportsEmptyStateProps) {
     if (hasActiveFilters) {
-        return <p className="text-sm">Tidak ada laporan yang cocok dengan filter.</p>;
+        return (
+            <div className="flex flex-col items-center gap-3">
+                <p className="text-sm">Tidak ada laporan yang cocok dengan filter.</p>
+                {onResetFilters ? (
+                    <Button type="button" variant="outline" size="sm" onClick={onResetFilters}>
+                        Reset filter
+                    </Button>
+                ) : null}
+            </div>
+        );
     }
 
     if (assignmentMode === 'free') {

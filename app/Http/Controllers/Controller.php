@@ -76,9 +76,13 @@ abstract class Controller
         $content = $ticket->content ?? '';
         $ratingComment = $ticket->rating_comment ?? '';
 
-        $responsesPayload = $ticket->responses->map(
-            fn ($response) => TicketResponsePayload::from($response, $ticket, $filter, $isStaff)
-        )->values()->all();
+        $responsesPayload = $ticket->responses
+            ->when(! $isStaff, fn ($collection) => $collection->reject(fn ($response): bool => (bool) $response->is_internal))
+            ->map(
+                fn ($response) => TicketResponsePayload::from($response, $ticket, $filter, $isStaff)
+            )
+            ->values()
+            ->all();
 
         $hasAnyProfanity = $filter->contains($title)
             || $filter->contains($content)

@@ -38,4 +38,6 @@ export interface TicketListEntry {
     assigned_to_name?: string | null;
     assignment_mode?: 'free' | 'claim' | 'round_robin';
     show_assignment_mode_badge?: boolean;
+    /** Server menghitung: mode aktif Claim, tanpa PIC, status terbuka. */
+    can_claim?: boolean;
 }

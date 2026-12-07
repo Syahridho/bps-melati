@@ -347,11 +347,55 @@ class LeaveRequestService
     }
 
     /**
+     * Metadata lampiran aman untuk frontend tanpa membocorkan path internal disk.
+     *
+     * @return array{
+     *     has_attachment: bool,
+     *     attachment_url: string|null,
+     *     attachment_download_url: string|null,
+     *     attachment_name: string|null,
+     *     attachment_mime: string|null,
+     *     attachment_size: int|null,
+     *     attachment_missing: bool
+     * }
+     */
+    public function attachmentMetadata(LeaveRequest $leave): array
+    {
+        if (blank($leave->attachment_path)) {
+            return [
+                'has_attachment' => false,
+                'attachment_url' => null,
+                'attachment_download_url' => null,
+                'attachment_name' => null,
+                'attachment_mime' => null,
+                'attachment_size' => null,
+                'attachment_missing' => false,
+            ];
+        }
+
+        $path = $leave->validatedAttachmentPath();
+        $disk = Storage::disk('local');
+        $exists = $path !== null && $disk->exists($path);
+        $mime = $exists ? ($disk->mimeType($path) ?: null) : null;
+        $size = $exists ? (int) $disk->size($path) : null;
+
+        return [
+            'has_attachment' => true,
+            'attachment_url' => route('leave-requests.attachment', $leave),
+            'attachment_download_url' => route('leave-requests.attachment', ['leaveRequest' => $leave, 'download' => 1]),
+            'attachment_name' => $leave->safeAttachmentFilename($mime),
+            'attachment_mime' => $mime,
+            'attachment_size' => $size,
+            'attachment_missing' => ! $exists,
+        ];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function payload(LeaveRequest $leave, int $workDays): array
     {
-        return [
+        return array_merge([
             'id' => $leave->id,
             'type' => $leave->type->value,
             'type_label' => $leave->type->label(),
@@ -360,15 +404,13 @@ class LeaveRequestService
             'days' => (int) $leave->start_date->diffInDays($leave->end_date) + 1,
             'work_days' => $workDays,
             'reason' => $leave->reason,
-            'has_attachment' => filled($leave->attachment_path),
-            'attachment_url' => filled($leave->attachment_path) ? route('leave-requests.attachment', $leave) : null,
             'status' => $leave->status->value,
             'status_label' => $leave->status->label(),
             'reviewer_name' => $leave->reviewer?->name,
             'reviewed_at' => $leave->reviewed_at?->toIso8601String(),
             'review_note' => $leave->review_note,
             'created_at' => $leave->created_at?->toIso8601String(),
-        ];
+        ], $this->attachmentMetadata($leave));
     }
 
     /**

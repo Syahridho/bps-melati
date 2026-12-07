@@ -36,6 +36,18 @@ export interface TicketResponseItem {
     user_name: string;
     is_reporter?: boolean;
     is_system?: boolean;
+    is_internal?: boolean;
+    source_response_id?: number | null;
+    source_flagged?: boolean;
+    delivered_at?: string | null;
+    delivered_by?: string | null;
+    delivered_response?: {
+        id: number;
+        status: 'pending' | 'sending' | 'sent' | 'failed' | 'skipped' | 'stuck' | string | null;
+        platform?: string | null;
+        sent_at?: string | null;
+        error?: string | null;
+    } | null;
     sent_at: string | null;
     created_at?: string;
     email_status?: 'pending' | 'sent' | 'failed' | 'bounced' | 'skipped' | null;
@@ -45,11 +57,13 @@ export interface TicketResponseItem {
     social_delivery?: {
         id: number;
         platform: 'instagram' | 'facebook' | 'youtube' | string;
-        status: 'pending' | 'sent' | 'failed' | 'skipped' | string;
+        status: 'pending' | 'sending' | 'sent' | 'failed' | 'skipped' | 'stuck' | string;
         platform_reply_id?: string | null;
         last_error_code?: string | null;
         last_error_message?: string | null;
         sent_at?: string | null;
+        queued_at?: string | null;
+        last_attempt_at?: string | null;
         attempts?: number;
     } | null;
     attachments: Attachment[];
@@ -82,6 +96,9 @@ export interface TicketUpdatedEvent {
     rating_comment?: string | null;
     rated_at?: string | null;
     response?: TicketResponseItem;
+    assigned_to?: number | null;
+    assigned_to_name?: string | null;
+    assignment_mode?: 'free' | 'claim' | 'round_robin';
 }
 
 /**
@@ -163,6 +180,7 @@ export interface InboxTicketItem {
     assigned_to?: number | null;
     assigned_to_name?: string | null;
     assignment_mode?: 'free' | 'claim' | 'round_robin';
+    can_claim?: boolean;
     title_original?: string | null;
     content_original?: string | null;
     has_profanity?: boolean;
@@ -264,6 +282,14 @@ export interface AssignableOperator {
     name: string;
 }
 
+export type ReplyDeliveryMode = 'deliver' | 'internal' | 'disabled';
+
+export interface ReplyDeliveryInfo {
+    mode: ReplyDeliveryMode;
+    on_duty_name: string | null;
+    reason?: string | null;
+}
+
 export interface ShowProps extends SharedData {
     ticket: TicketDetail;
     can?: {
@@ -277,6 +303,12 @@ export interface ShowProps extends SharedData {
     assignableOperators?: AssignableOperator[];
     assignmentLogs?: AssignmentLogItem[];
     activeAssignmentMode?: 'free' | 'claim' | 'round_robin';
+    can_deliver?: boolean;
+    can_claim?: boolean;
+    claimed_by?: string | null;
+    claim_block_reason?: string | null;
+    replyDelivery?: ReplyDeliveryInfo;
+    youtubeConnected?: boolean | null;
     from?: 'input-data' | 'incoming-reports' | 'my-reports';
     flash: {
         success?: string;

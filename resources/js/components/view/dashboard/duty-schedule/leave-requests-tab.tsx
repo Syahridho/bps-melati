@@ -1,3 +1,4 @@
+import { LeaveAttachment } from '@/components/molecules/leave-attachment';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -13,7 +14,7 @@ import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { type LeaveRequestItem } from '@/types/duty-schedule';
-import { Check, Paperclip, X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 import { useState } from 'react';
 
 interface LeaveRequestsTabProps {
@@ -79,11 +80,7 @@ export default function LeaveRequestsTab({ leaveRequests, processing, onApprove,
                                         </span>
                                     </div>
                                     <p className="text-muted-foreground max-w-2xl text-sm">{leave.reason}</p>
-                                    {leave.has_attachment ? (
-                                        <p className="text-muted-foreground flex items-center gap-1 text-xs">
-                                            <Paperclip className="size-3" /> Ada lampiran
-                                        </p>
-                                    ) : null}
+                                    <LeaveAttachment leave={leave} variant="compact" className="pt-0.5" />
                                 </div>
                                 <div className="flex gap-2">
                                     <Button size="sm" disabled={processing} onClick={() => open(leave, 'approve')}>
@@ -113,6 +110,7 @@ export default function LeaveRequestsTab({ leaveRequests, processing, onApprove,
                                     <TableHead>Operator</TableHead>
                                     <TableHead>Jenis</TableHead>
                                     <TableHead>Rentang</TableHead>
+                                    <TableHead>Lampiran</TableHead>
                                     <TableHead>Status</TableHead>
                                     <TableHead>Catatan</TableHead>
                                 </TableRow>
@@ -124,6 +122,13 @@ export default function LeaveRequestsTab({ leaveRequests, processing, onApprove,
                                         <TableCell>{leave.type_label}</TableCell>
                                         <TableCell className="whitespace-nowrap">
                                             {formatDate(leave.start_date)} – {formatDate(leave.end_date)}
+                                        </TableCell>
+                                        <TableCell>
+                                            {leave.has_attachment ? (
+                                                <LeaveAttachment leave={leave} variant="compact" />
+                                            ) : (
+                                                <span className="text-muted-foreground text-xs">-</span>
+                                            )}
                                         </TableCell>
                                         <TableCell>
                                             <Badge variant={statusVariant(leave.status)}>{leave.status_label}</Badge>
@@ -145,6 +150,12 @@ export default function LeaveRequestsTab({ leaveRequests, processing, onApprove,
                             {target ? `${target.leave.operator_name} — ${target.leave.type_label}, ${formatDate(target.leave.start_date)} – ${formatDate(target.leave.end_date)}.` : ''}
                         </DialogDescription>
                     </DialogHeader>
+                    {target?.leave.has_attachment ? (
+                        <div className="space-y-1.5">
+                            <Label>Lampiran</Label>
+                            <LeaveAttachment leave={target.leave} variant="card" />
+                        </div>
+                    ) : null}
                     <div className="space-y-2">
                         <Label htmlFor="review-note">
                             Catatan {target?.action === 'reject' ? <span className="text-destructive">(wajib)</span> : '(opsional)'}

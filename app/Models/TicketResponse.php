@@ -12,8 +12,10 @@ class TicketResponse extends Model
 {
     protected $fillable = [
         'ticket_id',
+        'source_response_id',
         'user_id',
         'type',
+        'is_internal',
         'is_system',
         'message',
         'idempotency_key',
@@ -28,6 +30,8 @@ class TicketResponse extends Model
     protected function casts(): array
     {
         return [
+            'is_internal' => 'boolean',
+            'is_system' => 'boolean',
             'email_status' => EmailStatus::class,
             'sent_at' => 'datetime',
             'email_sent_at' => 'datetime',
@@ -47,6 +51,16 @@ class TicketResponse extends Model
     public function ticket(): BelongsTo
     {
         return $this->belongsTo(Ticket::class);
+    }
+
+    public function sourceResponse(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'source_response_id');
+    }
+
+    public function deliveredResponse(): HasOne
+    {
+        return $this->hasOne(self::class, 'source_response_id');
     }
 
     public function user(): BelongsTo

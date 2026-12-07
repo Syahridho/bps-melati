@@ -4,6 +4,8 @@ namespace App\Http\Requests;
 
 use App\Models\Channel;
 use App\Rules\NotPlaceholderEmail;
+use App\Rules\NotRepeatedText;
+use App\Rules\NotSystemUiText;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -87,7 +89,9 @@ class StoreTicketRequest extends FormRequest
                 'mimetypes:image/jpeg,image/png,application/pdf',
                 'max:2048',
             ],
-            'response_message' => ['nullable', 'string', 'max:5000'],
+            // Balasan langsung dari modal Input Data memakai pengaman yang sama
+            // dengan komposer balasan agar teks alert/error sistem tidak tersimpan.
+            'response_message' => ['nullable', 'string', 'max:5000', new NotRepeatedText, new NotSystemUiText],
             'response_type' => ['nullable', 'string', 'in:respon_awal,respon_substantif'],
             'mark_as_completed' => ['nullable', 'boolean'],
             'response_attachments' => ['nullable', 'array', 'max:3'],

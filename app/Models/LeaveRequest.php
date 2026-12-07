@@ -78,4 +78,37 @@ class LeaveRequest extends Model
     {
         return $this->status === LeaveStatus::Approved;
     }
+
+    /**
+     * Validasi path lampiran agar selalu berada di dalam direktori `leave-attachments/`
+     * tanpa path traversal.
+     */
+    public function validatedAttachmentPath(): ?string
+    {
+        $path = str_replace('\\', '/', trim((string) $this->attachment_path));
+        if ($path === '' || str_contains($path, '..') || ! str_starts_with($path, 'leave-attachments/')) {
+            return null;
+        }
+
+        return $path;
+    }
+
+    /**
+     * Nama file aman untuk tampilan UI maupun header Content-Disposition.
+     */
+    public function safeAttachmentFilename(?string $mime = null): string
+    {
+        $ext = match ($mime) {
+            'application/pdf' => 'pdf',
+            'image/jpeg' => 'jpg',
+            'image/png' => 'png',
+            default => strtolower((string) pathinfo((string) $this->attachment_path, PATHINFO_EXTENSION)),
+        };
+
+        $ext = in_array($ext, ['pdf', 'jpg', 'jpeg', 'png'], true) ? $ext : 'bin';
+        $type = preg_replace('/[^a-z0-9_-]/i', '-', $this->type->value) ?: 'cuti';
+        $date = $this->start_date?->toDateString() ?? 'tanggal';
+
+        return "lampiran-{$type}-{$date}.{$ext}";
+    }
 }

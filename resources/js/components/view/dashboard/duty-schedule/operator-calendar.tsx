@@ -3,13 +3,13 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import LeaveRequestDialog from '@/components/view/dashboard/leave-requests/leave-request-dialog';
 import LeaveRequestDetailDialog from '@/components/view/dashboard/duty-schedule/leave-request-detail';
+import LeaveRequestDialog from '@/components/view/dashboard/leave-requests/leave-request-dialog';
 import { useDutyRealtimeSubscriber } from '@/hooks/use-duty-realtime';
 import { addMonths, buildMonthMatrix, formatDate, monthKey, parseIsoDate } from '@/lib/duty-date';
 import { cn } from '@/lib/utils';
 import { type DutyCalendarDay, type DutyCalendarMonth, type LeaveRequestItem } from '@/types/duty-schedule';
-import { CalendarPlus, ChevronLeft, ChevronRight, Clock, MoreHorizontal, TriangleAlert } from 'lucide-react';
+import { BriefcaseBusiness, CalendarPlus, ChevronLeft, ChevronRight, Clock, MoreHorizontal, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -49,10 +49,16 @@ function dayNumber(date: string): number {
 }
 
 function DayCellBadges({ day, onLeaveClick }: { day: DutyCalendarDay; onLeaveClick: (id: number) => void }) {
+    const isMine = day.duty?.is_mine === true;
+    const onSolidPrimary = isMine && day.duty?.is_conflict !== true && day.holiday === null;
+
     return (
         <div className="hidden min-w-0 flex-col gap-1 sm:flex">
             {day.holiday ? (
-                <p className="text-destructive truncate text-[11px] font-medium" title={day.holiday.name}>
+                <p
+                    className={cn('truncate text-[11px] font-medium', onSolidPrimary ? 'text-primary-foreground' : 'text-destructive')}
+                    title={day.holiday.name}
+                >
                     {day.holiday.name}
                 </p>
             ) : null}
@@ -60,19 +66,27 @@ function DayCellBadges({ day, onLeaveClick }: { day: DutyCalendarDay; onLeaveCli
             {day.duty ? (
                 <div
                     className={cn(
-                        'truncate rounded border px-1.5 py-1 text-[11px] leading-tight',
+                        'min-w-0 rounded border px-1.5 py-1 text-[11px] leading-tight',
                         day.duty.is_conflict
                             ? 'border-destructive/60 bg-destructive/10 text-destructive'
-                            : day.duty.is_mine
-                              ? 'border-primary/50 bg-primary/10 text-primary font-medium'
-                              : 'border-border bg-muted/60 text-foreground',
+                            : onSolidPrimary
+                              ? 'border-primary-foreground/40 bg-primary-foreground/15 text-primary-foreground font-semibold'
+                              : isMine
+                                ? 'border-primary/50 bg-primary/10 text-primary font-semibold'
+                                : 'border-border bg-muted/60 text-muted-foreground',
                     )}
                 >
-                    <span className="block truncate">
-                        {day.duty.is_mine ? 'Anda piket' : (day.duty.operator_name ?? 'Operator lain')}
+                    <span className="flex min-w-0 items-center gap-1">
+                        {isMine ? <BriefcaseBusiness className="size-3 shrink-0" aria-hidden /> : null}
+                        <span className="truncate">{isMine ? 'Piket Anda' : (day.duty.operator_name ?? 'Operator lain')}</span>
                     </span>
                     {day.hours ? (
-                        <span className="text-muted-foreground block truncate text-[10px]">
+                        <span
+                            className={cn(
+                                'block truncate',
+                                onSolidPrimary ? 'text-primary-foreground text-sm font-bold' : 'text-muted-foreground text-[10px]',
+                            )}
+                        >
                             {day.hours.start}–{day.hours.end}
                         </span>
                     ) : null}
@@ -101,14 +115,29 @@ function DayCellBadges({ day, onLeaveClick }: { day: DutyCalendarDay; onLeaveCli
     );
 }
 
-function DayCellDots({ day }: { day: DutyCalendarDay }) {
+function DayCellMobileMarkers({ day }: { day: DutyCalendarDay }) {
+    const isMine = day.duty?.is_mine === true;
+    const onSolidPrimary = isMine && day.duty?.is_conflict !== true && day.holiday === null;
+
     return (
-        <div className="flex flex-wrap gap-1 sm:hidden">
-            {day.holiday ? <span className="bg-destructive size-1.5 rounded-full" /> : null}
+        <div className="flex flex-wrap items-center gap-1 sm:hidden">
             {day.duty ? (
-                <span className={cn('size-1.5 rounded-full', day.duty.is_conflict ? 'bg-destructive' : day.duty.is_mine ? 'bg-primary' : 'bg-muted-foreground')} />
+                isMine ? (
+                    <span
+                        className={cn(
+                            'inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px] leading-none font-semibold',
+                            onSolidPrimary ? 'bg-primary-foreground text-primary' : 'bg-primary text-primary-foreground',
+                        )}
+                    >
+                        <BriefcaseBusiness className="size-2.5" aria-hidden />
+                        Piket
+                    </span>
+                ) : (
+                    <span className={cn('size-2 rounded-full', day.duty.is_conflict ? 'bg-destructive' : 'bg-muted-foreground')} aria-hidden />
+                )
             ) : null}
-            {day.my_leaves[0] ? <span className={cn('size-1.5 rounded-full', leaveDotTone(day.my_leaves[0].status))} /> : null}
+            {day.holiday ? <span className="bg-destructive size-2 rounded-full" aria-hidden /> : null}
+            {day.my_leaves[0] ? <span className={cn('size-2 rounded-full', leaveDotTone(day.my_leaves[0].status))} aria-hidden /> : null}
         </div>
     );
 }
@@ -205,13 +234,30 @@ export default function OperatorCalendar({
                     <p className="text-muted-foreground text-xs">Jadwal piket, hari libur, dan cuti Anda dalam satu bulan.</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                    <Button variant="outline" size="icon" onClick={() => goToMonth(addMonths(`${calendar.month}-01`, -1))} disabled={loading} aria-label="Bulan sebelumnya">
+                    <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => goToMonth(addMonths(`${calendar.month}-01`, -1))}
+                        disabled={loading}
+                        aria-label="Bulan sebelumnya"
+                    >
                         <ChevronLeft className="size-4" />
                     </Button>
-                    <Button variant="outline" size="sm" onClick={() => goToMonth(monthKey(todayDate))} disabled={loading || calendar.month === monthKey(todayDate)}>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => goToMonth(monthKey(todayDate))}
+                        disabled={loading || calendar.month === monthKey(todayDate)}
+                    >
                         Hari ini
                     </Button>
-                    <Button variant="outline" size="icon" onClick={() => goToMonth(addMonths(`${calendar.month}-01`, 1))} disabled={loading} aria-label="Bulan berikutnya">
+                    <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => goToMonth(addMonths(`${calendar.month}-01`, 1))}
+                        disabled={loading}
+                        aria-label="Bulan berikutnya"
+                    >
                         <ChevronRight className="size-4" />
                     </Button>
                     <Button onClick={() => setLeaveDate(null)} className="sm:ml-2">
@@ -235,6 +281,9 @@ export default function OperatorCalendar({
                             const day = dayByDate.get(date);
                             const inMonth = date.startsWith(currentMonthPrefix);
                             const outside = !inMonth;
+                            const isConflict = day?.duty?.is_conflict === true;
+                            const isHoliday = day?.holiday !== null && day?.holiday !== undefined;
+                            const isMine = day?.duty?.is_mine === true && !isConflict && !isHoliday;
 
                             return (
                                 <div
@@ -253,27 +302,29 @@ export default function OperatorCalendar({
                                     }}
                                     className={cn(
                                         'relative flex min-h-16 min-w-0 cursor-pointer flex-col gap-1 border-b border-l p-1.5 transition-colors first:border-l-0 sm:min-h-28 sm:p-2',
-                                        'hover:bg-accent/40',
+                                        isMine ? 'hover:bg-primary/90' : 'hover:bg-accent/40',
                                         outside && 'bg-muted/20 text-muted-foreground/60',
-                                        day?.is_weekend && 'bg-muted/40',
-                                        day?.holiday && 'bg-destructive/5',
-                                        day?.is_today && 'ring-primary ring-2 ring-inset',
+                                        !outside && isMine && 'border-primary/80 bg-primary text-primary-foreground shadow-sm',
+                                        !outside && !isMine && isConflict && 'border-destructive/60 bg-destructive/10',
+                                        !outside && !isMine && !isConflict && isHoliday && 'bg-destructive/5',
+                                        !isMine && day?.is_weekend && 'bg-muted/40',
+                                        day?.is_today &&
+                                            (isMine ? 'ring-ring ring-offset-background ring-2 ring-offset-2' : 'ring-primary ring-2 ring-inset'),
                                     )}
                                 >
                                     <div className="flex items-start justify-between gap-1">
                                         <span
                                             className={cn(
                                                 'flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-medium',
-                                                day?.is_today && 'bg-primary text-primary-foreground',
+                                                isMine
+                                                    ? 'bg-primary-foreground text-primary font-bold'
+                                                    : day?.is_today && 'bg-primary text-primary-foreground',
                                             )}
                                         >
                                             {dayNumber(date)}
                                         </span>
 
-                                        <DropdownMenu
-                                            open={menuDate === date}
-                                            onOpenChange={(open) => setMenuDate(open ? date : null)}
-                                        >
+                                        <DropdownMenu open={menuDate === date} onOpenChange={(open) => setMenuDate(open ? date : null)}>
                                             <DropdownMenuTrigger asChild>
                                                 <button
                                                     type="button"
@@ -282,7 +333,12 @@ export default function OperatorCalendar({
                                                         event.stopPropagation();
                                                         setMenuDate(date);
                                                     }}
-                                                    className="text-muted-foreground hover:bg-accent hover:text-foreground -mt-1 rounded p-0.5 opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100"
+                                                    className={cn(
+                                                        '-mt-1 rounded p-0.5 opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100',
+                                                        isMine
+                                                            ? 'text-primary-foreground/80 hover:bg-primary-foreground/15 hover:text-primary-foreground'
+                                                            : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                                                    )}
                                                 >
                                                     <MoreHorizontal className="size-4" />
                                                 </button>
@@ -301,7 +357,7 @@ export default function OperatorCalendar({
                                     {day ? (
                                         <>
                                             <DayCellBadges day={day} onLeaveClick={(id) => void openLeaveDetail(id)} />
-                                            <DayCellDots day={day} />
+                                            <DayCellMobileMarkers day={day} />
                                         </>
                                     ) : null}
                                 </div>
@@ -312,16 +368,22 @@ export default function OperatorCalendar({
             </Card>
 
             <div className="text-muted-foreground flex flex-wrap items-center gap-3 text-xs">
-                <span className="flex items-center gap-1">
-                    <span className="bg-primary size-2.5 rounded-full" /> Piket Anda
+                <span className="flex items-center gap-1.5">
+                    <span className="bg-primary text-primary-foreground ring-ring/40 flex size-4 items-center justify-center rounded-sm ring-2">
+                        <BriefcaseBusiness className="size-2.5" aria-hidden />
+                    </span>
+                    Piket Anda
                 </span>
-                <span className="flex items-center gap-1">
-                    <span className="bg-emerald-500 size-2.5 rounded-full" /> Cuti disetujui
+                <span className="flex items-center gap-1.5">
+                    <span className="bg-muted-foreground/35 size-2.5 rounded-full" /> Operator lain
                 </span>
-                <span className="flex items-center gap-1">
-                    <span className="bg-amber-500 size-2.5 rounded-full" /> Menunggu
+                <span className="flex items-center gap-1.5">
+                    <span className="size-2.5 rounded-full bg-emerald-500" /> Cuti disetujui
                 </span>
-                <span className="flex items-center gap-1">
+                <span className="flex items-center gap-1.5">
+                    <span className="size-2.5 rounded-full bg-amber-500" /> Menunggu
+                </span>
+                <span className="flex items-center gap-1.5">
                     <span className="bg-destructive size-2.5 rounded-full" /> Libur / konflik
                 </span>
                 <span className="hidden sm:inline">Klik sel untuk detail, klik kanan atau tombol ⋯ untuk menu cepat.</span>
@@ -343,19 +405,31 @@ export default function OperatorCalendar({
                                     </p>
                                     {day.holiday ? <p className="text-destructive text-xs">{day.holiday.name}</p> : null}
                                     {day.duty ? (
-                                        <p className="text-xs">
-                                            {day.duty.is_mine ? 'Anda piket' : (day.duty.operator_name ?? 'Operator lain')}
-                                            {day.hours ? ` · ${day.hours.start}–${day.hours.end}` : ''}
-                                            {day.duty.is_conflict ? ' · perlu pengganti' : ''}
-                                        </p>
+                                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                            {day.duty.is_mine ? (
+                                                <Badge className="bg-primary text-primary-foreground gap-1">
+                                                    <BriefcaseBusiness className="size-3" aria-hidden />
+                                                    Piket Anda
+                                                </Badge>
+                                            ) : (
+                                                <span className="text-muted-foreground text-xs">{day.duty.operator_name ?? 'Operator lain'}</span>
+                                            )}
+                                            {day.hours ? (
+                                                <span
+                                                    className={cn(
+                                                        'flex items-center gap-1',
+                                                        day.duty.is_mine ? 'text-sm font-semibold' : 'text-muted-foreground text-xs',
+                                                    )}
+                                                >
+                                                    <Clock className="size-3.5" aria-hidden />
+                                                    {day.hours.start}–{day.hours.end}
+                                                </span>
+                                            ) : null}
+                                            {day.duty.is_conflict ? <Badge variant="destructive">Perlu pengganti</Badge> : null}
+                                        </div>
                                     ) : null}
                                     {day.my_leaves.map((leave) => (
-                                        <button
-                                            key={leave.id}
-                                            type="button"
-                                            onClick={() => void openLeaveDetail(leave.id)}
-                                            className="mt-1 mr-1"
-                                        >
+                                        <button key={leave.id} type="button" onClick={() => void openLeaveDetail(leave.id)} className="mt-1 mr-1">
                                             <Badge variant="outline" className={cn(leaveTone(leave.status), 'hover:underline')}>
                                                 {leave.type_label} · {leave.status_label}
                                             </Badge>
@@ -400,9 +474,7 @@ export default function OperatorCalendar({
                                             <Clock className="size-3.5" /> {detailDay.hours.start}–{detailDay.hours.end}
                                         </p>
                                     ) : null}
-                                    {detailDay.duty.is_conflict ? (
-                                        <Badge variant="destructive">{detailDay.duty.status_label}</Badge>
-                                    ) : null}
+                                    {detailDay.duty.is_conflict ? <Badge variant="destructive">{detailDay.duty.status_label}</Badge> : null}
                                 </div>
                             ) : (
                                 <p className="text-muted-foreground">Belum ada operator yang dijadwalkan.</p>

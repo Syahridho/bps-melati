@@ -17,12 +17,12 @@ use App\Models\Ticket;
 use App\Models\TicketResponse;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\ReplyDeliveryPolicy;
 use App\Support\SafeBroadcast;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
@@ -40,6 +40,8 @@ use Throwable;
  */
 class ReplyToTicket
 {
+    public function __construct(private ReplyDeliveryPolicy $deliveryPolicy) {}
+
     /**
      * Ranking status agar tidak menurunkan status yang sudah lebih tinggi.
      *
@@ -60,13 +62,14 @@ class ReplyToTicket
     {
         $type = (string) $payload['type'];
         $message = (string) $payload['message'];
+        $sourceResponseId = isset($payload['source_response_id']) ? (int) $payload['source_response_id'] : null;
         $idempotencyKey = $this->normalizeKey($payload['idempotency_key'] ?? null);
         $expectedVersion = isset($payload['expected_version']) && $payload['expected_version'] !== ''
             ? (int) $payload['expected_version']
             : null;
 
         // Layer 1: lock Redis agar request kembar tidak berlomba masuk ke row lock.
-        return Cache::lock("ticket:{$ticket->id}:reply", 10)->block(5, function () use ($ticket, $actor, $type, $message, $idempotencyKey, $expectedVersion, $attachments): ReplyResult {
+        return Cache::lock("ticket:{$ticket->id}:reply", 10)->block(5, function () use ($ticket, $actor, $type, $message, $sourceResponseId, $idempotencyKey, $expectedVersion, $attachments): ReplyResult {
             // Replay idempoten: key yang sama sudah pernah berhasil disimpan.
             $replayed = $this->findByKey($ticket->id, $idempotencyKey);
 
@@ -80,7 +83,7 @@ class ReplyToTicket
             }
 
             try {
-                return DB::transaction(function () use ($ticket, $actor, $type, $message, $idempotencyKey, $expectedVersion, $attachments): ReplyResult {
+                return DB::transaction(function () use ($ticket, $actor, $type, $message, $sourceResponseId, $idempotencyKey, $expectedVersion, $attachments): ReplyResult {
                     // Kunci baris tiket: semua penulis lain untuk tiket ini ikut antre.
                     $locked = Ticket::whereKey($ticket->id)->lockForUpdate()->firstOrFail();
 
@@ -96,8 +99,10 @@ class ReplyToTicket
                     }
 
                     // Pertahanan berlapis: jalur mana pun yang memanggil action ini
-                    // tetap tunduk pada aturan balas yang sama.
-                    if (! Gate::forUser($actor)->allows('reply', $locked)) {
+                    // tetap tunduk pada aturan balas & tujuan pengiriman yang sama.
+                    $delivery = $this->deliveryPolicy->decide($actor, $locked);
+
+                    if ($delivery === ReplyDeliveryPolicy::FORBIDDEN) {
                         $picName = $locked->assignedTo?->name;
                         $denyMessage = $picName
                             ? "Laporan ini ditangani oleh {$picName}. Hanya PIC atau admin yang berhak membalas."
@@ -106,17 +111,25 @@ class ReplyToTicket
                         throw new AuthorizationException($denyMessage);
                     }
 
+                    // Hanya balasan yang boleh dikirim ke pelapor yang punya
+                    // antrean email/sosial; sisanya murni catatan internal.
+                    $isInternal = $delivery === ReplyDeliveryPolicy::INTERNAL;
+
                     // "Respon awal hanya sekali" — dicek di dalam lock agar pesan 409-nya informatif.
                     if ($type === 'respon_awal') {
                         $this->guardResponAwal($locked, $actor);
                     }
 
-                    $initialEmailStatus = blank($locked->reporter_email) ? EmailStatus::Skipped : EmailStatus::Pending;
+                    $initialEmailStatus = $isInternal || blank($locked->reporter_email)
+                        ? EmailStatus::Skipped
+                        : EmailStatus::Pending;
 
                     $response = TicketResponse::create([
                         'ticket_id' => $locked->id,
+                        'source_response_id' => $sourceResponseId,
                         'user_id' => $actor->id,
                         'type' => $type,
+                        'is_internal' => $isInternal,
                         'message' => $message,
                         'idempotency_key' => $idempotencyKey,
                         'sent_at' => now(),
@@ -176,6 +189,8 @@ class ReplyToTicket
         $ticket = $ticket->fresh(['channel']) ?? $ticket;
         $response->loadMissing(['user', 'attachments']);
 
+        $isInternal = (bool) $response->is_internal;
+
         AuditLogger::log(
             eventType: 'ticket.replied',
             category: 'ticket',
@@ -185,6 +200,8 @@ class ReplyToTicket
                 'response_id' => $response->id,
                 'response_type' => $response->type,
                 'status' => $ticket->status,
+                // Hanya mode pengiriman, tanpa isi pesan.
+                'delivery_mode' => $isInternal ? 'internal' : 'deliver',
             ],
         );
 
@@ -197,12 +214,16 @@ class ReplyToTicket
             'sent_at' => $response->sent_at?->toIso8601String(),
         ], now()->addHours(24));
 
-        // Notifikasi ke pelapor: antrean terpisah, idempoten, tidak membatalkan balasan.
-        SendTicketResponseNotification::dispatch($response)->afterCommit();
+        // Tanggapan internal tidak pernah menyentuh pelapor: tidak ada email,
+        // tidak ada balasan media sosial, dan tidak ada siaran ke kanal publik.
+        if (! $isInternal) {
+            // Notifikasi ke pelapor: antrean terpisah, idempoten, tidak membatalkan balasan.
+            SendTicketResponseNotification::dispatch($response)->afterCommit();
+        }
 
         // Kirim balasan ke media sosial asal tiket bila opsi aktif dan tiket berasal dari sosmed.
         $socialPlatform = $ticket->socialPlatform();
-        if ($sendToSocial && $socialPlatform !== null && filled($ticket->external_id) && config('services.social_import.reply.enabled', true)) {
+        if (! $isInternal && $sendToSocial && $socialPlatform !== null && filled($ticket->external_id) && config('services.social_import.reply.enabled', true)) {
             $delivery = SocialReplyDelivery::firstOrCreate(
                 [
                     'ticket_response_id' => $response->id,
@@ -212,6 +233,7 @@ class ReplyToTicket
                     'status' => SocialReplyStatus::Pending,
                     'target_external_id' => (string) $ticket->external_id,
                     'attempts' => 0,
+                    'queued_at' => now(),
                 ],
             );
 
@@ -222,7 +244,12 @@ class ReplyToTicket
         // Balasan sudah tersimpan dan tidak boleh gagal gara-gara broadcaster.
         $context = ['ticket_id' => $ticket->id, 'ticket_number' => $ticket->ticket_number, 'response_id' => $response->id];
 
-        SafeBroadcast::send('TicketUpdated', fn () => TicketUpdated::dispatch($ticket, $response), $context);
+        // Tanggapan internal tidak boleh dikirim ke kanal publik pelapor (/check).
+        SafeBroadcast::send(
+            'TicketUpdated',
+            fn () => TicketUpdated::dispatch($ticket, $isInternal ? null : $response),
+            $context,
+        );
         SafeBroadcast::send('TicketResponseCreated', fn () => TicketResponseCreated::dispatch($ticket, $response, $actor), $context);
         SafeBroadcast::send('InboxUpdated', fn () => InboxUpdated::dispatch($ticket, $actor->name, $actor), $context);
 

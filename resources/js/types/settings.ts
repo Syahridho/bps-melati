@@ -265,6 +265,21 @@ export interface SensorDeleteDialogProps {
     onConfirm: () => void;
 }
 
+export interface YouTubeConnectionSummary {
+    provider: string;
+    status: 'connected' | 'needs_reauth' | 'disconnected' | string;
+    external_channel_id: string | null;
+    channel_title: string | null;
+    connected_at: string | null;
+    connected_by_name: string | null;
+    last_error: string | null;
+    last_used_at: string | null;
+    channel_mismatch: boolean;
+    configured_channel_id: string | null;
+    oauth_configured: boolean;
+    app_testing: boolean;
+}
+
 export interface SensorFormDialogProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;

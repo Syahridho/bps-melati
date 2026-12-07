@@ -19,6 +19,13 @@ export interface TicketResponseHistoryProps {
     lastItemRef?: RefObject<HTMLDivElement | null>;
     getResendUrl?: (response: TicketResponseEntry) => string | undefined;
     getResendSocialUrl?: (response: TicketResponseEntry) => string | undefined;
+    getResendSocialUrlFor?: (responseId: number) => string;
+    canDeliverInternal?: boolean;
+    getDeliverInternalUrl?: (response: TicketResponseEntry) => string | undefined;
+    deliveryTargetLabel?: string;
+    reporterName?: string | null;
+    youtubeConnected?: boolean | null;
+    socialPlatform?: string | null;
     showOriginal?: boolean;
     onToggle?: () => void;
 }
@@ -37,6 +44,13 @@ export function TicketResponseHistory({
     lastItemRef,
     getResendUrl,
     getResendSocialUrl,
+    getResendSocialUrlFor,
+    canDeliverInternal = false,
+    getDeliverInternalUrl,
+    deliveryTargetLabel,
+    reporterName,
+    youtubeConnected = null,
+    socialPlatform = null,
     showOriginal = false,
     onToggle,
 }: TicketResponseHistoryProps) {
@@ -68,15 +82,29 @@ export function TicketResponseHistory({
                                     onToggle={onToggle}
                                     onPreviewAttachment={onPreviewAttachment}
                                     resendUrl={
-                                        canResend && (response.email_status === 'failed' || response.email_status === 'bounced') && getResendUrl
+                                        canResend && !response.is_internal && (response.email_status === 'failed' || response.email_status === 'bounced') && getResendUrl
                                             ? getResendUrl(response)
                                             : undefined
                                     }
                                     resendSocialUrl={
-                                        !readOnly && response.social_delivery?.status === 'failed' && getResendSocialUrl
+                                        !readOnly &&
+                                        !response.is_internal &&
+                                        (response.social_delivery?.status === 'failed' || response.social_delivery?.status === 'stuck') &&
+                                        getResendSocialUrl
                                             ? getResendSocialUrl(response)
                                             : undefined
                                     }
+                                    resendSocialUrlFor={getResendSocialUrlFor}
+                                    canDeliverInternal={!readOnly && !isCompleted && canDeliverInternal}
+                                    deliverInternalUrl={
+                                        !readOnly && !isCompleted && canDeliverInternal && response.is_internal && getDeliverInternalUrl
+                                            ? getDeliverInternalUrl(response)
+                                            : undefined
+                                    }
+                                    deliveryTargetLabel={deliveryTargetLabel}
+                                    reporterName={reporterName}
+                                    youtubeConnected={youtubeConnected}
+                                    socialPlatform={socialPlatform}
                                     reporterEmail={reporterEmail}
                                 />
                             </div>

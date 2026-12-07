@@ -59,7 +59,7 @@ class SendTicketResponseNotification implements ShouldQueue
     {
         $response = $this->response->fresh(['ticket']);
 
-        if ($response === null || $response->email_sent_at !== null) {
+        if ($response === null || $response->is_internal || $response->email_sent_at !== null) {
             return;
         }
 

@@ -67,6 +67,11 @@ export interface LeaveRequestItem {
     reason: string;
     has_attachment: boolean;
     attachment_url?: string | null;
+    attachment_download_url?: string | null;
+    attachment_name?: string | null;
+    attachment_mime?: string | null;
+    attachment_size?: number | null;
+    attachment_missing?: boolean;
     status: 'pending' | 'approved' | 'rejected' | 'cancelled' | string;
     status_label: string;
     reviewer_name?: string | null;

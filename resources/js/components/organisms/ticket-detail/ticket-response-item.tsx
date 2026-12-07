@@ -2,24 +2,32 @@ import { EmailStatusBadge } from '@/components/atoms/email-status-badge';
 import { SocialPlatformIcon, socialPlatformLabel, type SocialPlatform } from '@/components/atoms/social-platform-icon';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { formatFileSize, formatFullDate, isImageMime, isPdfMime, responseTypeLabel, responseTypeVariant } from '@/lib/incoming-reports-utils';
 import { cn } from '@/lib/utils';
 import { router, useForm } from '@inertiajs/react';
 import {
     AlertTriangle,
+    ArrowDown,
     CheckCircle2,
     Clock,
     Download,
+    ExternalLink,
     FileText,
     ImageIcon,
     LoaderCircle,
+    Lock,
     Paperclip,
     RefreshCw,
+    Send,
     TimerOff,
     XCircle,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { TicketAttachmentItem, TicketResponseEntry } from './types';
 
@@ -30,6 +38,13 @@ export interface TicketResponseItemProps {
     onPreviewAttachment: (attachment: TicketAttachmentItem, list?: TicketAttachmentItem[]) => void;
     resendUrl?: string;
     resendSocialUrl?: string;
+    resendSocialUrlFor?: (responseId: number) => string;
+    canDeliverInternal?: boolean;
+    deliverInternalUrl?: string;
+    deliveryTargetLabel?: string;
+    reporterName?: string | null;
+    youtubeConnected?: boolean | null;
+    socialPlatform?: string | null;
     reporterEmail?: string;
 }
 
@@ -40,22 +55,128 @@ export function TicketResponseItem({
     onPreviewAttachment,
     resendUrl,
     resendSocialUrl,
+    resendSocialUrlFor,
+    canDeliverInternal = false,
+    deliverInternalUrl,
+    deliveryTargetLabel = 'Pelapor',
+    reporterName,
+    youtubeConnected = null,
+    socialPlatform = null,
     reporterEmail,
 }: TicketResponseItemProps) {
     const dateSource = response.sent_at || response.created_at;
     const isSystem = response.is_system === true;
     const isReporter = response.is_reporter === true;
-    const showEmailWarning = response.email_status === 'failed' || response.email_status === 'bounced';
-    const socialDelivery = !isReporter ? response.social_delivery : null;
-    const showSocialWarning = socialDelivery?.status === 'failed';
+    const isInternal = response.is_internal === true;
+    const showEmailWarning = !isInternal && (response.email_status === 'failed' || response.email_status === 'bounced');
+    const socialDelivery = !isReporter && !isInternal ? response.social_delivery : null;
+    const showSocialWarning = socialDelivery?.status === 'failed' || socialDelivery?.status === 'stuck';
+    const deliveredResponse = isInternal ? (response.delivered_response ?? null) : null;
+    const deliveredNeedsResend = deliveredResponse?.status === 'failed' || deliveredResponse?.status === 'stuck';
     const [resendingSocial, setResendingSocial] = useState(false);
+    const [resendConfirming, setResendConfirming] = useState(false);
+    const [deliverDialogOpen, setDeliverDialogOpen] = useState(false);
+    const [deliverBody, setDeliverBody] = useState(response.source_flagged ? '' : response.message);
+    const [deliverError, setDeliverError] = useState<string | null>(null);
+    const [delivering, setDelivering] = useState(false);
+    const deliveringRef = useRef(false);
+
+    const canShowDeliverButton = isInternal && !isSystem && !isReporter && canDeliverInternal && Boolean(deliverInternalUrl) && !response.delivered_at;
+
+    const openDeliverDialog = () => {
+        // Catatan yang terdeteksi berisi teks sistem tidak dijadikan nilai awal.
+        setDeliverBody(response.source_flagged ? '' : response.message);
+        setDeliverError(null);
+        deliveringRef.current = false;
+        setDeliverDialogOpen(true);
+    };
+
+    const handleDeliverSubmit = async () => {
+        if (!deliverInternalUrl || delivering || deliveringRef.current || deliverBody.trim() === '') {
+            return;
+        }
+        deliveringRef.current = true;
+        setDelivering(true);
+        setDeliverError(null);
+
+        try {
+            const res = await fetch(deliverInternalUrl, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-XSRF-TOKEN': readXsrfToken(),
+                },
+                body: JSON.stringify({ body: deliverBody }),
+            });
+
+            const payload = (await res.json().catch(() => ({}))) as {
+                message?: string;
+                errors?: Record<string, string[] | string>;
+                data?: { response_id?: number; status?: string | null };
+            };
+
+            if (res.ok) {
+                toast.success(payload.message ?? 'Tanggapan dijadwalkan dikirim ke pelapor.');
+                setDeliverDialogOpen(false);
+                router.reload({ only: ['ticket', 'can', 'replyDelivery', 'youtubeConnected', 'flash', 'delivery_health'] });
+
+                return;
+            }
+
+            if (res.status === 409) {
+                // Catatan sudah pernah dikirim: jelaskan status tanggapan hasil kirimnya.
+                setDeliverError(payload.message ?? 'Catatan internal ini sudah pernah dikirim ke pelapor.');
+
+                return;
+            }
+
+            if (res.status === 422) {
+                const fieldError = payload.errors?.body;
+                const message = Array.isArray(fieldError) ? fieldError[0] : fieldError;
+                setDeliverError(typeof message === 'string' ? message : (payload.message ?? 'Isi tanggapan belum valid.'));
+
+                return;
+            }
+
+            setDeliverError(payload.message ?? 'Gagal mengirim catatan internal. Silakan coba lagi.');
+        } catch {
+            setDeliverError('Tidak dapat menghubungi server. Periksa koneksi lalu coba lagi.');
+        } finally {
+            deliveringRef.current = false;
+            setDelivering(false);
+        }
+    };
+
+    const doResendSocial = (url: string) => {
+        if (resendingSocial) {
+            return;
+        }
+
+        setResendingSocial(true);
+        router.post(
+            url,
+            {},
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    toast.success('Balasan dijadwalkan untuk dikirim ulang.');
+                    setResendConfirming(false);
+                },
+                onError: () => toast.error('Gagal menjadwalkan pengiriman ulang.'),
+                onFinish: () => setResendingSocial(false),
+            },
+        );
+    };
 
     // const canShowOriginal = Boolean(response.has_profanity && response.message_original != null);
 
     const displayMessage = showOriginal && response.message_original ? response.message_original : response.message;
 
     return (
-        <div className={cn('mb-4 flex w-full', isReporter ? 'justify-end' : 'justify-start')}>
+        <div id={`response-${response.id}`} className={cn('mb-4 flex w-full scroll-mt-24', isReporter ? 'justify-end' : 'justify-start')}>
             <div
                 className={cn(
                     'flex max-w-[85%] flex-col gap-1.5 sm:max-w-[70%]',
@@ -70,31 +191,118 @@ export function TicketResponseItem({
                         {response.user_name}
                     </span>
                     {!isReporter && (
-                        <Badge variant={responseTypeVariant(response.type)} className="h-4 px-1.5 py-0 text-[10px]">
-                            {isSystem ? 'Otomatis' : responseTypeLabel(response.type)}
-                        </Badge>
+                        <>
+                            <Badge variant={responseTypeVariant(response.type)} className="h-4 px-1.5 py-0 text-[10px]">
+                                {isSystem ? 'Otomatis' : responseTypeLabel(response.type)}
+                            </Badge>
+                            {isInternal && (
+                                <Badge
+                                    variant="outline"
+                                    className="h-4 border-amber-500/50 bg-amber-500/10 px-1.5 py-0 text-[10px] text-amber-800 dark:text-amber-300"
+                                >
+                                    <Lock className="mr-0.5 size-2.5" />
+                                    Internal
+                                </Badge>
+                            )}
+                        </>
                     )}
                 </div>
 
                 {/* Bagian Tengah: Bubble Pesan */}
-                <div
-                    className={cn(
-                        'w-fit max-w-full rounded-2xl px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap',
-                        isSystem
-                            ? 'bg-muted text-muted-foreground border border-dashed italic'
-                            : isReporter
-                              ? 'bg-secondary text-secondary-foreground rounded-tr-sm'
-                              : 'bg-primary text-primary-foreground rounded-tl-sm shadow-sm',
-                    )}
-                >
-                    {displayMessage}
-                    {/* {canShowOriginal && onToggle && (
-                        <SensorToggleButton
-                            showOriginal={showOriginal}
-                            onToggle={onToggle}
-                        />
-                    )} */}
+                <div className={cn('flex w-full items-end gap-2', isReporter ? 'justify-end' : 'justify-start', 'flex-wrap sm:flex-nowrap')}>
+                    <div
+                        className={cn(
+                            'w-fit max-w-full rounded-2xl px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap',
+                            isSystem
+                                ? 'bg-muted text-muted-foreground border border-dashed italic'
+                                : isInternal
+                                  ? 'text-foreground rounded-tl-sm border border-dashed border-amber-500/50 bg-amber-500/10 dark:bg-amber-500/15 dark:text-amber-100'
+                                  : isReporter
+                                    ? 'bg-secondary text-secondary-foreground rounded-tr-sm'
+                                    : 'bg-primary text-primary-foreground rounded-tl-sm shadow-sm',
+                        )}
+                    >
+                        {displayMessage}
+                    </div>
+                    {canShowDeliverButton ? (
+                        <TooltipProvider>
+                            <Tooltip>
+                                <TooltipTrigger asChild>
+                                    <Button
+                                        type="button"
+                                        size="icon"
+                                        variant="outline"
+                                        aria-label="Kirim ke pelapor"
+                                        onClick={openDeliverDialog}
+                                        className="size-8 shrink-0"
+                                    >
+                                        <Send className="size-3.5" />
+                                    </Button>
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                    <p>Kirim ke pelapor</p>
+                                </TooltipContent>
+                            </Tooltip>
+                        </TooltipProvider>
+                    ) : null}
                 </div>
+
+                {/* Penanda catatan internal yang sudah dikirim ke pelapor. */}
+                {isInternal && response.delivered_at ? (
+                    <div className="mt-1 w-full rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-300">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <CheckCircle2 className="size-3.5 shrink-0" />
+                            <span className="min-w-0">
+                                Sudah dikirim ke pelapor
+                                {response.delivered_by ? ` oleh ${response.delivered_by}` : ''} · {formatFullDate(response.delivered_at)}
+                            </span>
+                            {deliveredResponse ? (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-6 gap-1 px-1.5 text-[10px]"
+                                    onClick={() =>
+                                        document.getElementById(`response-${deliveredResponse.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                                    }
+                                >
+                                    <ArrowDown className="size-3" />
+                                    Lihat tanggapan
+                                </Button>
+                            ) : null}
+                            {deliveredResponse ? (
+                                <span
+                                    className={cn(
+                                        'rounded px-1.5 py-0.5 text-[10px] font-medium',
+                                        deliveredNeedsResend
+                                            ? 'bg-red-500/15 text-red-700 dark:text-red-300'
+                                            : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+                                    )}
+                                >
+                                    {deliveryStatusLabel(deliveredResponse.status)}
+                                </span>
+                            ) : null}
+                        </div>
+
+                        {deliveredNeedsResend && deliveredResponse?.error ? (
+                            <p className="mt-1 text-red-700 dark:text-red-400">{deliveredResponse.error}</p>
+                        ) : null}
+
+                        {deliveredNeedsResend && deliveredResponse && deliveredResponse.platform && resendSocialUrlFor ? (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={resendingSocial}
+                                className="bg-background mt-2 h-7 gap-1.5 text-[11px]"
+                                onClick={() => doResendSocial(resendSocialUrlFor(deliveredResponse.id))}
+                            >
+                                <RefreshCw className={cn('size-3', resendingSocial && 'animate-spin')} />
+                                {resendingSocial ? 'Mengirim...' : 'Kirim ulang hasil kirim'}
+                            </Button>
+                        ) : null}
+                    </div>
+                ) : null}
 
                 {/* Bagian Bawah: Lampiran (Jika Ada) */}
                 {response.attachments && response.attachments.length > 0 && (
@@ -139,7 +347,7 @@ export function TicketResponseItem({
                         )}
                     >
                         <span>{formatFullDate(dateSource)}</span>
-                        {response.email_status && !isReporter && (
+                        {response.email_status && !isReporter && !isInternal && (
                             <>
                                 <span className="hidden sm:inline">•</span>
                                 <EmailStatusBadge
@@ -150,10 +358,34 @@ export function TicketResponseItem({
                                 />
                             </>
                         )}
+                        {isInternal && response.delivered_at ? (
+                            <>
+                                <span className="hidden sm:inline">•</span>
+                                <Badge
+                                    variant="outline"
+                                    className="h-5 gap-1 border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
+                                    title={`Dikirim ${formatFullDate(response.delivered_at)}${response.delivered_by ? ` oleh ${response.delivered_by}` : ''}`}
+                                >
+                                    <CheckCircle2 className="size-3" />
+                                    Sudah dikirim ke pelapor
+                                </Badge>
+                            </>
+                        ) : null}
                         {socialDelivery && (
                             <>
                                 <span className="hidden sm:inline">•</span>
                                 <SocialDeliveryBadge delivery={socialDelivery} />
+                                {socialDelivery.status === 'sent' && socialDelivery.external_url ? (
+                                    <a
+                                        href={socialDelivery.external_url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-primary inline-flex items-center gap-1 text-[11px] hover:underline"
+                                    >
+                                        Lihat di YouTube
+                                        <ExternalLink className="size-2.5" />
+                                    </a>
+                                ) : null}
                             </>
                         )}
                     </div>
@@ -173,48 +405,142 @@ export function TicketResponseItem({
                     </div>
                 )}
 
-                {/* Peringatan Pengiriman Media Sosial Gagal */}
+                {/* Peringatan Pengiriman Media Sosial Macet/Gagal */}
                 {showSocialWarning && socialDelivery && (
                     <div className="mt-1 w-full space-y-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2">
                         <div className="flex items-start gap-2 text-xs text-red-700 dark:text-red-400">
                             <XCircle className="mt-0.5 size-3.5 shrink-0" />
                             <span>
-                                Gagal mengirim ke {socialPlatformLabel(socialDelivery.platform)}:{' '}
-                                {socialDelivery.last_error_message || 'Terjadi kesalahan saat mengirim balasan.'}
+                                {socialDelivery.status === 'stuck'
+                                    ? `Belum diproses lebih dari 2 menit. Pastikan queue worker berjalan.`
+                                    : `Gagal mengirim ke ${socialPlatformLabel(socialDelivery.platform)}: ${
+                                          socialDelivery.last_error_message || 'Terjadi kesalahan saat mengirim balasan.'
+                                      }`}
                             </span>
                         </div>
-                        {resendSocialUrl && (
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={resendingSocial}
-                                className="bg-background h-8 gap-1.5 text-xs"
-                                onClick={() => {
-                                    setResendingSocial(true);
-                                    router.post(
-                                        resendSocialUrl,
-                                        {},
-                                        {
-                                            preserveScroll: true,
-                                            onSuccess: () => {
-                                                toast.success('Balasan dijadwalkan untuk dikirim ulang.');
-                                            },
-                                            onError: () => {
-                                                toast.error('Gagal menjadwalkan pengiriman ulang.');
-                                            },
-                                            onFinish: () => setResendingSocial(false),
-                                        },
-                                    );
-                                }}
-                            >
-                                <RefreshCw className={cn('size-3', resendingSocial && 'animate-spin')} />
-                                {resendingSocial ? 'Mengirim...' : 'Kirim ulang'}
-                            </Button>
-                        )}
+
+                        {resendSocialUrl &&
+                            (resendConfirming ? (
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-xs text-red-700 dark:text-red-400">Kirim ulang sekarang?</span>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={resendingSocial}
+                                        className="bg-background h-8 gap-1.5 text-xs"
+                                        onClick={() => doResendSocial(resendSocialUrl)}
+                                    >
+                                        <RefreshCw className={cn('size-3', resendingSocial && 'animate-spin')} />
+                                        {resendingSocial ? 'Mengirim...' : 'Ya, kirim ulang'}
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="ghost"
+                                        disabled={resendingSocial}
+                                        className="h-8 text-xs"
+                                        onClick={() => setResendConfirming(false)}
+                                    >
+                                        Batal
+                                    </Button>
+                                </div>
+                            ) : (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={resendingSocial}
+                                    className="bg-background h-8 gap-1.5 text-xs"
+                                    onClick={() => setResendConfirming(true)}
+                                >
+                                    <RefreshCw className="size-3" />
+                                    Kirim ulang
+                                </Button>
+                            ))}
                     </div>
                 )}
             </div>
+
+            <Dialog open={deliverDialogOpen} onOpenChange={setDeliverDialogOpen}>
+                <DialogContent className="sm:max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle>Kirim ke pelapor?</DialogTitle>
+                        <DialogDescription>
+                            Catatan internal asli tetap tersimpan. Sistem akan membuat tanggapan baru yang dikirim ke{' '}
+                            <span className="text-foreground font-medium">{reporterName || 'Pelapor'}</span> melalui{' '}
+                            <span className="text-foreground font-medium">{deliveryTargetLabel}</span>.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="space-y-3">
+                        {socialPlatform === 'youtube' && youtubeConnected === false ? (
+                            <div
+                                role="alert"
+                                className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300"
+                            >
+                                <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                                <span>
+                                    YouTube belum terhubung, hubungi admin. Tanggapan tetap akan disimpan dengan status gagal dan dapat dikirim ulang
+                                    setelah YouTube terhubung.
+                                </span>
+                            </div>
+                        ) : null}
+
+                        {response.source_flagged ? (
+                            <div
+                                role="alert"
+                                className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300"
+                            >
+                                <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                                <span>Catatan ini tampak berisi teks sistem. Tulis jawaban baru untuk pelapor.</span>
+                            </div>
+                        ) : null}
+
+                        <div className="space-y-1.5">
+                            <Label htmlFor={`deliver-body-${response.id}`}>Isi tanggapan untuk pelapor</Label>
+                            <Textarea
+                                id={`deliver-body-${response.id}`}
+                                rows={5}
+                                placeholder="Tulis jawaban yang akan dikirim ke pelapor..."
+                                value={deliverBody}
+                                onChange={(e) => {
+                                    setDeliverBody(e.target.value);
+                                    if (deliverError) {
+                                        setDeliverError(null);
+                                    }
+                                }}
+                                disabled={delivering}
+                                className="text-sm"
+                            />
+                            {deliverError ? (
+                                <p role="alert" className="text-destructive text-xs">
+                                    {deliverError}
+                                </p>
+                            ) : null}
+                        </div>
+                    </div>
+
+                    <DialogFooter className="gap-2">
+                        <Button type="button" variant="outline" onClick={() => setDeliverDialogOpen(false)} disabled={delivering}>
+                            Batal
+                        </Button>
+                        <Button type="button" onClick={handleDeliverSubmit} disabled={delivering || deliverBody.trim() === ''}>
+                            {delivering ? (
+                                <>
+                                    <LoaderCircle className="mr-1.5 size-4 animate-spin" />
+                                    Mengirim...
+                                </>
+                            ) : (
+                                <>
+                                    <Send className="mr-1.5 size-4" />
+                                    Kirim ke pelapor
+                                </>
+                            )}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }
@@ -269,6 +595,20 @@ function SocialDeliveryBadge({ delivery }: { delivery: NonNullable<TicketRespons
         );
     }
 
+    if (delivery.status === 'stuck') {
+        return (
+            <Badge
+                variant="outline"
+                title="Belum diproses lebih dari 2 menit. Pastikan queue worker berjalan."
+                className="h-5 gap-1 border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-800 dark:text-amber-300"
+            >
+                <SocialPlatformIcon platform={platform} className="size-3" />
+                <TimerOff className="size-3" />
+                Macet
+            </Badge>
+        );
+    }
+
     if (delivery.status === 'failed') {
         return (
             <Badge
@@ -297,8 +637,37 @@ function SocialDeliveryBadge({ delivery }: { delivery: NonNullable<TicketRespons
             className="h-5 gap-1 border-amber-500/30 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-700 dark:text-amber-400"
         >
             <SocialPlatformIcon platform={platform} className="size-3" />
-            {delivery.status === 'pending' ? <LoaderCircle className="size-3 animate-spin" /> : <Clock className="size-3" />}
-            Menunggu ({label})
+            {delivery.status === 'pending' || delivery.status === 'sending' ? (
+                <LoaderCircle className="size-3 animate-spin" />
+            ) : (
+                <Clock className="size-3" />
+            )}
+            {delivery.status === 'sending' ? 'Mengirim' : 'Menunggu'} ({label})
         </Badge>
     );
+}
+
+function deliveryStatusLabel(status?: string | null): string {
+    switch (status) {
+        case 'sent':
+            return 'Terkirim';
+        case 'failed':
+            return 'Gagal';
+        case 'stuck':
+            return 'Macet';
+        case 'sending':
+            return 'Sedang dikirim';
+        case 'skipped':
+            return 'Dilewati';
+        case 'pending':
+            return 'Menunggu';
+        default:
+            return 'Tercatat';
+    }
+}
+
+function readXsrfToken(): string {
+    const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+
+    return match ? decodeURIComponent(match[1]) : '';
 }

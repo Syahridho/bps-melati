@@ -4,10 +4,12 @@ namespace App\Services;
 
 use App\Enums\AssignmentMode;
 use App\Events\LaporanChanged;
+use App\Events\TicketUpdated;
 use App\Models\Ticket;
 use App\Models\TicketAssignmentLog;
 use App\Models\User;
 use App\Notifications\LaporanNotification;
+use App\Support\SafeBroadcast;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -129,17 +131,29 @@ class TicketAssignmentService
 
     /**
      * Ambil tiket dengan UPDATE atomik. true bila berhasil menjadi PIC.
+     *
+     * Mode yang dipakai adalah mode AKTIF saat ini (bukan mode tercatat saat
+     * laporan dibuat) sehingga laporan lama tanpa PIC ikut dapat diklaim.
      */
     public function claim(Ticket $ticket, User $actor): bool
     {
+        $claimModeApplies = $ticket->assignment_mode === AssignmentMode::Claim->value
+            || $this->currentMode() === AssignmentMode::Claim;
+
+        if (! $claimModeApplies) {
+            return false;
+        }
+
         $claimed = DB::transaction(function () use ($ticket, $actor): bool {
             $affected = Ticket::query()
                 ->whereKey($ticket->id)
                 ->whereNull('assigned_to')
-                ->where('assignment_mode', AssignmentMode::Claim->value)
+                ->where('status', '!=', 'selesai')
                 ->update([
                     'assigned_to' => $actor->id,
                     'assigned_at' => now(),
+                    // Setelah diambil, laporan mengikuti mode Claim secara eksplisit.
+                    'assignment_mode' => AssignmentMode::Claim->value,
                 ]);
 
             if ($affected === 0) {
@@ -158,9 +172,32 @@ class TicketAssignmentService
 
             $ticket->refresh();
             $this->dispatchAssignedLaporanChanged($ticket, $actor->id);
+            $this->dispatchClaimUpdated($ticket, $actor->id);
         }
 
         return $claimed;
+    }
+
+    /**
+     * Siarkan perubahan PIC ke semua petugas yang sedang membuka tiket agar
+     * tombol "Ambil Tiket" berubah menjadi "Diambil oleh X" tanpa reload.
+     */
+    private function dispatchClaimUpdated(Ticket $ticket, int $actorId): void
+    {
+        if (config('app.disable_dashboard_broadcast', false)) {
+            return;
+        }
+
+        SafeBroadcast::send(
+            'TicketUpdated',
+            fn () => TicketUpdated::dispatch($ticket, null, $actorId),
+            [
+                'ticket_id' => $ticket->id,
+                'ticket_number' => $ticket->ticket_number,
+                'actor_id' => $actorId,
+                'action' => 'claimed',
+            ],
+        );
     }
 
     /**

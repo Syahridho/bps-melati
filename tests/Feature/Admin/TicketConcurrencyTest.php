@@ -76,8 +76,8 @@ test('respon awal kedua pada tiket yang sama ditolak dengan 409', function () {
         ->postJson(replyUrl($this->ticket, $this->admin), replyPayload('respon_awal'))
         ->assertCreated();
 
-    $this->actingAs($this->operator)
-        ->postJson(replyUrl($this->ticket, $this->operator), replyPayload('respon_awal'))
+    $this->actingAs($this->admin)
+        ->postJson(replyUrl($this->ticket, $this->admin), replyPayload('respon_awal'))
         ->assertStatus(409)
         ->assertJsonPath('data.code', 'already_responded');
 
@@ -112,8 +112,8 @@ test('respon substantif tetap bisa dikirim setelah ada respon awal', function ()
         ->postJson(replyUrl($this->ticket, $this->admin), replyPayload('respon_awal'))
         ->assertCreated();
 
-    $this->actingAs($this->operator)
-        ->postJson(replyUrl($this->ticket, $this->operator), replyPayload('respon_substantif'))
+    $this->actingAs($this->admin)
+        ->postJson(replyUrl($this->ticket, $this->admin), replyPayload('respon_substantif'))
         ->assertCreated();
 
     expect($this->ticket->responses()->where('type', 'respon_substantif')->count())->toBe(1);
@@ -144,8 +144,8 @@ test('idempotency key berbeda tetap menyimpan balasan terpisah', function () {
         ->postJson(replyUrl($this->ticket, $this->admin), replyPayload('respon_substantif'))
         ->assertCreated();
 
-    $this->actingAs($this->operator)
-        ->postJson(replyUrl($this->ticket, $this->operator), replyPayload('respon_substantif'))
+    $this->actingAs($this->admin)
+        ->postJson(replyUrl($this->ticket, $this->admin), replyPayload('respon_substantif'))
         ->assertCreated();
 
     expect($this->ticket->responses()->count())->toBe(2);
@@ -388,7 +388,7 @@ test('action menolak respon awal ganda dan melempar exception domain', function 
         'idempotency_key' => (string) Str::uuid(),
     ]);
 
-    expect(fn () => $action->handle($this->ticket, $this->operator, [
+    expect(fn () => $action->handle($this->ticket, $this->admin, [
         'type' => 'respon_awal',
         'message' => 'Respon awal kedua dari petugas lain.',
         'idempotency_key' => (string) Str::uuid(),
@@ -404,7 +404,7 @@ test('row lock tiket menjaga agar dua penulis tidak saling menimpa versi', funct
         'idempotency_key' => (string) Str::uuid(),
     ]);
 
-    $action->handle($this->ticket, $this->operator, [
+    $action->handle($this->ticket, $this->admin, [
         'type' => 'respon_substantif',
         'message' => 'Tindak lanjut pertama dari petugas lain.',
         'idempotency_key' => (string) Str::uuid(),

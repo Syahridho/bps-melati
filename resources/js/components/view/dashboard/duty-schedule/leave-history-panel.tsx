@@ -1,3 +1,4 @@
+import { LeaveAttachment } from '@/components/molecules/leave-attachment';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -8,7 +9,7 @@ import LeaveRequestDetailDialog, {
 import { useDutyRealtimeSubscriber } from '@/hooks/use-duty-realtime';
 import { formatDate } from '@/lib/duty-date';
 import { type LeaveHistoryMeta, type LeaveHistoryPage, type LeaveRequestItem } from '@/types/duty-schedule';
-import { Loader2, Paperclip, RefreshCw } from 'lucide-react';
+import { Loader2, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -260,15 +261,7 @@ export default function LeaveHistoryPanel({ initial, endpoint, leaveTypes, leave
                                             {leave.reviewer_name ? ` oleh ${leave.reviewer_name}` : ''}
                                         </span>
                                     ) : null}
-                                    {leave.attachment_url ? (
-                                        <a
-                                            href={leave.attachment_url}
-                                            onClick={(event) => event.stopPropagation()}
-                                            className="text-primary flex items-center gap-1 underline-offset-2 hover:underline"
-                                        >
-                                            <Paperclip className="size-3" /> Lampiran
-                                        </a>
-                                    ) : null}
+                                    {leave.has_attachment ? <LeaveAttachment leave={leave} variant="compact" stopPropagation /> : null}
                                 </div>
 
                                 {leave.status === 'pending' ? (

@@ -1,6 +1,7 @@
 import { ActiveFilterBar } from '@/components/molecules/active-filter-bar';
 import { AlertBanner } from '@/components/molecules/alert-banner';
 import { ChannelFilter } from '@/components/molecules/channel-filter';
+import { DeliveryHealthBanner } from '@/components/molecules/delivery-health-banner';
 import { InputDataFilterTabs } from '@/components/molecules/input-data-filter-tabs';
 import { Pagination } from '@/components/molecules/pagination';
 import { ReportListToolbar } from '@/components/molecules/report-list-toolbar';
@@ -19,7 +20,7 @@ import { useState } from 'react';
 import InputDataAddTicketDialog from './add-ticket-dialog';
 
 export default function InputDataView() {
-    const { auth, tickets, channels, filters, counts, flash } = usePage<InputDataPageProps>().props;
+    const { auth, tickets, channels, filters, counts, flash, delivery_health } = usePage<InputDataPageProps>().props;
     const routePrefix = auth.user.role === 'admin' ? 'dashboard.admin' : 'dashboard.operator';
 
     const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
@@ -72,6 +73,8 @@ export default function InputDataView() {
         <AdminPage breadcrumbs={[{ title: 'Input Data', href: route(`${routePrefix}.input-data.index`) }]}>
             <Head title="Input Data" />
             <div className="space-y-6">
+                <DeliveryHealthBanner health={delivery_health} />
+
                 {flashMessage.message && <AlertBanner variant="success" message={flashMessage.message} />}
 
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">

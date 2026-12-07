@@ -17,6 +17,9 @@ class SocialReplyDelivery extends Model
         'attempts',
         'last_error_code',
         'last_error_message',
+        'queued_at',
+        'last_attempt_at',
+        'stuck_notified_at',
         'sent_at',
     ];
 
@@ -25,6 +28,9 @@ class SocialReplyDelivery extends Model
         return [
             'status' => SocialReplyStatus::class,
             'attempts' => 'integer',
+            'queued_at' => 'datetime',
+            'last_attempt_at' => 'datetime',
+            'stuck_notified_at' => 'datetime',
             'sent_at' => 'datetime',
         ];
     }

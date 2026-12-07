@@ -25,9 +25,9 @@ export function buildActiveFilters(filters: ReportFilters, actions: ActiveFilter
 }
 
 export function buildMyReportsDetailQuery(
-    filters: ReportFilters & { per_page?: number },
+    filters: ReportFilters & { per_page?: number; channels?: number[] },
     currentPage: number,
-): Record<string, string | number | null> {
+): Record<string, string | number | number[] | null> {
     const query = {
         origin: 'my-reports',
         tab: filters.filter,
@@ -35,11 +35,12 @@ export function buildMyReportsDetailQuery(
         per_page: filters.per_page,
         from: filters.from,
         to: filters.to,
+        channels: filters.channels && filters.channels.length > 0 ? filters.channels : null,
         page: currentPage,
     };
 
     return Object.fromEntries(Object.entries(query).filter(([, value]) => value !== null && value !== undefined && value !== '')) as Record<
         string,
-        string | number | null
+        string | number | number[] | null
     >;
 }

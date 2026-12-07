@@ -98,6 +98,7 @@ export interface InputDataResponseItem {
     user_name: string;
     is_reporter?: boolean;
     is_system?: boolean;
+    is_internal?: boolean;
     sent_at: string | null;
     created_at?: string;
     email_status?: 'pending' | 'sent' | 'failed' | 'bounced' | 'skipped' | null;
@@ -200,6 +201,10 @@ export interface InputDataShowProps {
     assignableOperators?: AssignableOperator[];
     assignmentLogs?: AssignmentLogItem[];
     activeAssignmentMode?: 'free' | 'round_robin' | 'claim';
+    replyDelivery?: {
+        mode: 'deliver' | 'internal' | 'disabled';
+        on_duty_name: string | null;
+    };
     from?: string;
     flash: {
         success?: string;

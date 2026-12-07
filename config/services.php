@@ -38,6 +38,11 @@ return [
     'youtube' => [
         'api_key' => env('YOUTUBE_API_KEY'),
         'channel_id' => env('YOUTUBE_CHANNEL_ID'),
+        'oauth_client_id' => env('YOUTUBE_OAUTH_CLIENT_ID'),
+        'oauth_client_secret' => env('YOUTUBE_OAUTH_CLIENT_SECRET'),
+        'oauth_redirect_uri' => env('YOUTUBE_OAUTH_REDIRECT_URI'),
+        'oauth_scope' => env('YOUTUBE_OAUTH_SCOPE', 'https://www.googleapis.com/auth/youtube.force-ssl'),
+        'oauth_app_testing' => (bool) env('YOUTUBE_OAUTH_APP_TESTING', true),
     ],
 
     'meta' => [
@@ -54,8 +59,16 @@ return [
         'reply' => [
             'enabled' => env('SOCIAL_REPLY_ENABLED', true),
             'tries' => (int) env('SOCIAL_REPLY_TRIES', 4),
-            'backoff' => [30, 120, 300],
-            'timeout' => (int) env('SOCIAL_REPLY_TIMEOUT', 20),
+            'backoff' => [
+                (int) env('SOCIAL_REPLY_BACKOFF_1', 10),
+                (int) env('SOCIAL_REPLY_BACKOFF_2', 60),
+                (int) env('SOCIAL_REPLY_BACKOFF_3', 300),
+            ],
+            'timeout' => (int) env('SOCIAL_REPLY_TIMEOUT', 15),
+            'connect_timeout' => (int) env('SOCIAL_REPLY_CONNECT_TIMEOUT', 5),
+            'job_timeout' => (int) env('SOCIAL_REPLY_JOB_TIMEOUT', 45),
+            'stuck_after_minutes' => (int) env('SOCIAL_REPLY_STUCK_AFTER_MINUTES', 2),
+            'notify_stuck' => (bool) env('SOCIAL_REPLY_NOTIFY_STUCK', true),
         ],
     ],
 

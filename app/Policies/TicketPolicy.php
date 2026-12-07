@@ -5,6 +5,7 @@ namespace App\Policies;
 use App\Enums\AssignmentMode;
 use App\Models\Ticket;
 use App\Models\User;
+use App\Services\AssignmentModeService;
 
 class TicketPolicy
 {
@@ -44,6 +45,11 @@ class TicketPolicy
         return true;
     }
 
+    /**
+     * Klaim mengikuti mode AKTIF saat ini, bukan mode yang tercatat saat
+     * laporan dibuat. Laporan lama tanpa PIC tetap dapat diambil setelah admin
+     * mengaktifkan mode Claim, tanpa mengubah data massal.
+     */
     public function claim(User $user, Ticket $ticket): bool
     {
         return $user->is_active
@@ -51,7 +57,12 @@ class TicketPolicy
             && ! $user->trashed()
             && $user->isOperator()
             && $ticket->status !== 'selesai'
-            && $ticket->assignment_mode === AssignmentMode::Claim->value
+            // Klaim berlaku untuk tiket yang dibuat pada mode Claim, atau saat
+            // mode aktif saat ini Claim (laporan lama tanpa PIC).
+            && (
+                $ticket->assignment_mode === AssignmentMode::Claim->value
+                || app(AssignmentModeService::class)->current() === AssignmentMode::Claim
+            )
             && $ticket->assigned_to === null;
     }
 

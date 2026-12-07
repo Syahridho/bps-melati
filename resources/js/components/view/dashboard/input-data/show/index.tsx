@@ -31,7 +31,8 @@ import InputDataDeleteTicketDialog from '@/components/view/dashboard/input-data/
 import InputDataUpdateTicketDialog from '@/components/view/dashboard/input-data/update-ticket-dialog';
 
 export default function ShowInputDataView() {
-    const { auth, ticket, can, flash, assignableOperators = [], assignmentLogs = [], activeAssignmentMode = 'free' } = usePage<InputDataShowProps>().props;
+    const { auth, ticket, can, flash, assignableOperators = [], assignmentLogs = [], activeAssignmentMode = 'free', replyDelivery } =
+        usePage<InputDataShowProps>().props;
     const routePrefix = auth.user.role === 'admin' ? 'dashboard.admin' : 'dashboard.operator';
     const isAdmin = auth.user.role === 'admin';
 
@@ -230,6 +231,7 @@ export default function ShowInputDataView() {
                                 onPreviewFile={() => {}}
                                 onTyping={() => {}}
                                 currentUserId={auth.user.id}
+                                replyDelivery={replyDelivery}
                             />
                         </>
                     ) : showHandledByOtherNotice ? (

@@ -6,7 +6,7 @@ import AdminPage from '@/layouts/dashboard/page';
 import { formatDate } from '@/lib/duty-date';
 import { type MyDutyScheduleProps } from '@/types/duty-schedule';
 import { usePage } from '@inertiajs/react';
-import { CalendarClock, Clock } from 'lucide-react';
+import { BriefcaseBusiness, CalendarClock, Clock } from 'lucide-react';
 import { useEffect } from 'react';
 import { toast } from 'sonner';
 
@@ -60,17 +60,42 @@ export default function MyDutyScheduleView() {
                     </CardHeader>
                     <CardContent className="text-sm">
                         {isOnDutyToday ? (
-                            <div className="space-y-1">
-                                <p className="font-medium text-emerald-700 dark:text-emerald-400">Anda bertugas hari ini.</p>
+                            <div className="space-y-2">
+                                <div className="flex items-center gap-2.5">
+                                    <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                                        <BriefcaseBusiness className="size-5" aria-hidden />
+                                    </span>
+                                    <p className="text-base font-semibold text-emerald-700 sm:text-lg dark:text-emerald-400">
+                                        Anda bertugas hari ini
+                                    </p>
+                                </div>
                                 {todayHours ? (
-                                    <p className="text-muted-foreground flex items-center gap-1">
-                                        <Clock className="size-3.5" /> {todayHours.start}–{todayHours.end}
+                                    <p className="flex items-center gap-1.5 text-base font-semibold">
+                                        <Clock className="size-4" aria-hidden />
+                                        {todayHours.start}–{todayHours.end}
                                     </p>
                                 ) : null}
                                 {todayStatus ? <p className="text-muted-foreground text-xs">Status jadwal: {todayStatus}</p> : null}
                             </div>
                         ) : (
-                            <p className="text-muted-foreground">Anda tidak dijadwalkan bertugas hari ini.</p>
+                            <div className="space-y-2">
+                                <p className="text-muted-foreground">Anda tidak dijadwalkan bertugas hari ini.</p>
+                                {upcoming[0] ? (
+                                    <div className="bg-muted/40 rounded-md border px-3 py-2">
+                                        <p className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">Piket berikutnya</p>
+                                        <p className="font-medium">
+                                            {upcoming[0].day_label}, {formatDate(upcoming[0].date)}
+                                        </p>
+                                        {upcoming[0].hours ? (
+                                            <p className="text-muted-foreground flex items-center gap-1 text-xs">
+                                                <Clock className="size-3.5" aria-hidden />
+                                                {upcoming[0].hours.start}–{upcoming[0].hours.end}
+                                                {upcoming[0].status === 'conflict' ? ` · ${upcoming[0].status_label}` : ''}
+                                            </p>
+                                        ) : null}
+                                    </div>
+                                ) : null}
+                            </div>
                         )}
                     </CardContent>
                 </Card>
@@ -84,12 +109,7 @@ export default function MyDutyScheduleView() {
                     todayDate={todayDate}
                 />
 
-                <LeaveHistoryPanel
-                    initial={leaveHistory}
-                    endpoint={leaveHistoryEndpoint}
-                    leaveTypes={leaveTypes}
-                    leaveStatuses={leaveStatuses}
-                />
+                <LeaveHistoryPanel initial={leaveHistory} endpoint={leaveHistoryEndpoint} leaveTypes={leaveTypes} leaveStatuses={leaveStatuses} />
 
                 <Card>
                     <CardHeader className="pb-3">

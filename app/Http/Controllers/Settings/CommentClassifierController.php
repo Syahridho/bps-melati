@@ -12,6 +12,7 @@ use App\Services\AuditLogger;
 use App\Services\Social\CommentClassifier;
 use App\Services\Social\RuleRepository;
 use App\Services\Social\SocialCommentImporter;
+use App\Services\Social\YouTubeOAuthService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -30,6 +31,7 @@ class CommentClassifierController extends Controller
         return Inertia::render('settings/comment-classifier/index', [
             'rules' => $rules,
             'importStatuses' => $this->allPlatformStatuses(),
+            'youtubeConnection' => app(YouTubeOAuthService::class)->connectionSummary(),
         ]);
     }
 

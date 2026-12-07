@@ -1,9 +1,11 @@
 <?php
 
 use App\Http\Controllers\Admin\DutyScheduleController;
+use App\Http\Controllers\Admin\QueueHealthController;
 use App\Http\Controllers\Admin\TicketFlagController;
 use App\Http\Controllers\Admin\TicketPengawasanController;
 use App\Http\Controllers\Admin\TicketResponseController;
+use App\Http\Controllers\Admin\YouTubeOAuthController;
 use App\Http\Controllers\AndroidDownloadController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\CheckAttachmentDownloadController;
@@ -91,6 +93,7 @@ Route::middleware(['auth'])->group(function () {
 
     Route::middleware('role:admin')->prefix('dashboard/admin')->name('dashboard.admin.')->group(function () {
         Route::get('/', DashboardController::class)->name('index');
+        Route::get('queue-health', QueueHealthController::class)->name('queue-health');
         Route::get('input-data', [InputDataController::class, 'index'])->name('input-data.index');
         Route::post('input-data', [InputDataController::class, 'store'])->name('input-data.store');
         Route::post('input-data/sync/{platform}', [InputDataController::class, 'sync'])->name('input-data.sync');
@@ -116,6 +119,8 @@ Route::middleware(['auth'])->group(function () {
             ->name('incoming-reports.responses.resend');
         Route::post('incoming-reports/{ticket}/responses/{response}/resend-social', [TicketResponseController::class, 'resendSocial'])
             ->name('incoming-reports.responses.resend-social');
+        Route::post('incoming-reports/{ticket}/responses/{response}/deliver-internal', [TicketResponseController::class, 'deliverInternal'])
+            ->name('incoming-reports.responses.deliver-internal');
         Route::patch('incoming-reports/{ticketNumber}/pengawasan', [TicketPengawasanController::class, 'update'])->name('incoming-reports.pengawasan')->where('ticketNumber', '.*');
         Route::patch('incoming-reports/{ticketNumber}/tandai', [TicketFlagController::class, 'update'])->middleware('throttle:60,1')->name('incoming-reports.tandai')->where('ticketNumber', '.*');
         Route::patch('completed-reports/{ticketNumber}/tandai', [TicketFlagController::class, 'update'])->middleware('throttle:60,1')->name('completed-reports.tandai')->where('ticketNumber', '.*');
@@ -138,6 +143,14 @@ Route::middleware(['auth'])->group(function () {
 
         // Jadwal Operator (piket mingguan), pengajuan cuti, hari libur, log login.
         Route::get('duty-schedules', [DutyScheduleController::class, 'index'])->name('duty-schedules.index');
+
+        // Integrasi OAuth YouTube (hanya admin).
+        Route::get('integrations/youtube/redirect', [YouTubeOAuthController::class, 'redirect'])
+            ->name('integrations.youtube.redirect');
+        Route::get('integrations/youtube/callback', [YouTubeOAuthController::class, 'callback'])
+            ->name('integrations.youtube.callback');
+        Route::delete('integrations/youtube', [YouTubeOAuthController::class, 'destroy'])
+            ->name('integrations.youtube.destroy');
         Route::post('duty-schedules', [DutyScheduleController::class, 'assign'])->name('duty-schedules.assign');
         Route::delete('duty-schedules/{date}', [DutyScheduleController::class, 'destroy'])
             ->where('date', '\d{4}-\d{2}-\d{2}')
@@ -166,6 +179,8 @@ Route::middleware(['auth'])->group(function () {
             ->name('incoming-reports.responses.store');
         Route::post('incoming-reports/{ticket}/responses/{response}/resend-social', [TicketResponseController::class, 'resendSocial'])
             ->name('incoming-reports.responses.resend-social');
+        Route::post('incoming-reports/{ticket}/responses/{response}/deliver-internal', [TicketResponseController::class, 'deliverInternal'])
+            ->name('incoming-reports.responses.deliver-internal');
     });
 
     Route::middleware('role:operator')->prefix('dashboard/operator')->name('dashboard.operator.')->group(function () {

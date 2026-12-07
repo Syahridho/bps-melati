@@ -1,5 +1,6 @@
 import { ActiveFilterBar } from '@/components/molecules/active-filter-bar';
 import { ChannelFilter } from '@/components/molecules/channel-filter';
+import { DeliveryHealthBanner } from '@/components/molecules/delivery-health-banner';
 import { IncomingReportsFilterTabs } from '@/components/molecules/incoming-reports-filter-tabs';
 import { Pagination } from '@/components/molecules/pagination';
 import { ReportListToolbar } from '@/components/molecules/report-list-toolbar';
@@ -36,7 +37,7 @@ const PAGE_TEXT = {
 } as const;
 
 export default function IncomingReportsView({ mode = 'incoming' }: IncomingReportsViewProps) {
-    const { auth, tickets, filters, counts, activeAssignmentMode, channels = [] } = usePage<IncomingReportsProps>().props;
+    const { auth, tickets, filters, counts, activeAssignmentMode, channels = [], delivery_health } = usePage<IncomingReportsProps>().props;
     const routePrefix = auth.user.role === 'admin' ? 'dashboard.admin' : 'dashboard.operator';
     const isMyReports = mode === 'my-reports';
 
@@ -89,6 +90,8 @@ export default function IncomingReportsView({ mode = 'incoming' }: IncomingRepor
         <AdminPage breadcrumbs={[{ title, href: route(routeName) }]}>
             <Head title={title} />
             <div className="space-y-6">
+                <DeliveryHealthBanner health={delivery_health} />
+
                 <div>
                     <h2 className="text-xl font-bold tracking-tight">{title}</h2>
                     <p className="text-muted-foreground text-sm">{description}</p>

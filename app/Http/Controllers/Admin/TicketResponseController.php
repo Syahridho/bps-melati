@@ -8,6 +8,7 @@ use App\Enums\SocialReplyStatus;
 use App\Exceptions\TicketAlreadyCompletedException;
 use App\Exceptions\TicketAlreadyRespondedException;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\DeliverInternalResponseRequest;
 use App\Http\Requests\StoreTicketRequest;
 use App\Http\Requests\StoreTicketResponseRequest;
 use App\Jobs\SendSocialReplyJob;
@@ -16,11 +17,15 @@ use App\Models\Ticket;
 use App\Models\TicketResponse;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\ReplyDeliveryPolicy;
+use App\Services\Social\DeliveryStatus;
+use App\Support\SystemUiTextDetector;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
@@ -103,20 +108,27 @@ class TicketResponseController extends Controller
 
             return back()->withErrors(['response_message' => $e->getMessage()]);
         } catch (Throwable $e) {
+            $errorRef = strtoupper(Str::random(8));
+
             Log::error('Gagal menyimpan tanggapan tiket: '.$e->getMessage(), [
+                'error_ref' => $errorRef,
+                'exception' => $e::class,
                 'ticket_id' => $ticket->id,
                 'actor_id' => $actor->id,
             ]);
 
+            $clientMessage = "Gagal menyimpan tanggapan (Kode: {$errorRef}). Silakan coba lagi.";
+
             if ($request->expectsJson()) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Gagal menyimpan tanggapan. Silakan coba lagi.',
+                    'message' => $clientMessage,
+                    'error_ref' => $errorRef,
                 ], Response::HTTP_INTERNAL_SERVER_ERROR);
             }
 
             return back()->withErrors([
-                'response_message' => 'Gagal menyimpan tanggapan. Silakan coba lagi.',
+                'response_message' => $clientMessage,
             ]);
         }
 
@@ -148,6 +160,19 @@ class TicketResponseController extends Controller
         ]);
     }
 
+    private function deliveryStatusLabel(?string $status): string
+    {
+        return match ($status) {
+            'sent' => 'terkirim',
+            'failed' => 'gagal',
+            'stuck' => 'macet',
+            'sending' => 'sedang dikirim',
+            'skipped' => 'dilewati',
+            'pending' => 'menunggu',
+            default => 'tercatat',
+        };
+    }
+
     private function conflictMessage(TicketAlreadyRespondedException $e): string
     {
         $message = 'Tiket ini sudah mendapat Respon Awal';
@@ -172,6 +197,7 @@ class TicketResponseController extends Controller
         $user = request()->user();
         abort_unless($user instanceof User && $user->isAdmin(), 403);
         abort_unless($response->ticket_id === $ticket->id, 404);
+        abort_if((bool) $response->is_internal, 403, 'Catatan internal tidak dapat dikirimkan ke pelapor.');
 
         $statusValue = $response->email_status instanceof EmailStatus
             ? $response->email_status->value
@@ -220,19 +246,33 @@ class TicketResponseController extends Controller
         $user = request()->user();
         abort_unless($user instanceof User, 403);
         abort_unless($response->ticket_id === $ticket->id, 404);
-        abort_unless(Gate::forUser($user)->allows('reply', $ticket), 403);
+        abort_if((bool) $response->is_internal, 403, 'Catatan internal tidak dapat dikirimkan ke media sosial.');
+        abort_unless(
+            app(ReplyDeliveryPolicy::class)->decide($user, $ticket) === ReplyDeliveryPolicy::DELIVER,
+            403,
+            'Hanya admin atau operator yang bertugas hari ini yang boleh mengirim ulang balasan ke pelapor.'
+        );
 
         $delivery = $response->socialDelivery;
         abort_if($delivery === null, 404);
 
-        if ($delivery->status === SocialReplyStatus::Sent || filled($delivery->platform_reply_id)) {
+        $currentStatus = DeliveryStatus::value($delivery);
+
+        if (in_array($currentStatus, ['sent', 'skipped'], true) || filled($delivery->platform_reply_id)) {
             return back()->withErrors(['social_delivery' => 'Balasan media sosial ini sudah terkirim.']);
+        }
+
+        if (! in_array($currentStatus, ['failed', 'stuck'], true)) {
+            return back()->withErrors(['social_delivery' => 'Balasan media sosial ini masih diproses. Tunggu sebentar sebelum mengirim ulang.']);
         }
 
         $delivery->update([
             'status' => SocialReplyStatus::Pending,
+            'queued_at' => now(),
+            'last_attempt_at' => null,
             'last_error_code' => null,
             'last_error_message' => null,
+            'stuck_notified_at' => null,
         ]);
 
         AuditLogger::log(
@@ -252,5 +292,145 @@ class TicketResponseController extends Controller
         return back()->with('flash', [
             'success' => 'Balasan media sosial sedang dikirim ulang.',
         ]);
+    }
+
+    /**
+     * Kirim isi catatan internal sebagai tanggapan baru yang dikirim ke pelapor.
+     * Catatan internal asli tetap utuh dan tidak dapat dikirim lebih dari sekali.
+     */
+    public function deliverInternal(
+        DeliverInternalResponseRequest $request,
+        Ticket $ticket,
+        TicketResponse $response,
+        ReplyToTicket $replyToTicket,
+    ): RedirectResponse|JsonResponse {
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+        abort_unless($response->ticket_id === $ticket->id, 404);
+        abort_unless((bool) $response->is_internal, 422, 'Hanya catatan internal yang dapat dikirim ke pelapor.');
+        abort_unless(
+            app(ReplyDeliveryPolicy::class)->decide($actor, $ticket) === ReplyDeliveryPolicy::DELIVER,
+            403,
+            'Hanya admin atau operator yang bertugas hari ini yang boleh mengirim balasan ke pelapor.'
+        );
+
+        return Cache::lock("ticket-response:{$response->id}:deliver", 10)->block(5, function () use ($request, $ticket, $response, $actor, $replyToTicket): RedirectResponse|JsonResponse {
+            $existing = TicketResponse::with(['user', 'socialDelivery'])
+                ->where('source_response_id', $response->id)
+                ->first();
+
+            if ($existing !== null) {
+                $existingStatus = DeliveryStatus::value($existing->socialDelivery)
+                    ?? ($existing->email_status instanceof EmailStatus
+                        ? $existing->email_status->value
+                        : $existing->email_status);
+
+                $deliveredAt = $existing->sent_at ?? $existing->created_at;
+                $message = 'Catatan internal ini sudah pernah dikirim ke pelapor';
+
+                if ($existing->user?->name) {
+                    $message .= ' oleh '.$existing->user->name;
+                }
+
+                if ($deliveredAt !== null) {
+                    $message .= ' pada '.$deliveredAt->locale('id')->translatedFormat('d F Y H:i');
+                }
+
+                $message .= ' (status: '.$this->deliveryStatusLabel($existingStatus).').';
+
+                if (in_array($existingStatus, ['failed', 'stuck'], true)) {
+                    $message .= ' Gunakan tombol "Kirim ulang" pada tanggapan hasil kirim.';
+                }
+
+                if ($request->expectsJson()) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => $message,
+                        'data' => [
+                            'code' => 'already_delivered',
+                            'response_id' => $existing->id,
+                            'status' => $existingStatus,
+                            'delivered_at' => $deliveredAt?->toIso8601String(),
+                            'delivered_by' => $existing->user?->name,
+                        ],
+                    ], Response::HTTP_CONFLICT);
+                }
+
+                return back()->withErrors(['body' => $message]);
+            }
+
+            $type = TicketResponse::where('ticket_id', $ticket->id)->where('type', 'respon_awal')->exists()
+                ? 'respon_substantif'
+                : 'respon_awal';
+
+            try {
+                $result = $replyToTicket->handle(
+                    $ticket,
+                    $actor,
+                    [
+                        'type' => $type,
+                        'message' => (string) $request->validated('body'),
+                        'source_response_id' => $response->id,
+                    ],
+                );
+            } catch (TicketAlreadyCompletedException $e) {
+                if ($request->expectsJson()) {
+                    return response()->json(['success' => false, 'message' => $e->getMessage()], Response::HTTP_CONFLICT);
+                }
+
+                return back()->withErrors(['body' => $e->getMessage()]);
+            } catch (AuthorizationException $e) {
+                abort(403, $e->getMessage());
+            } catch (Throwable $e) {
+                if (Str::contains($e->getMessage(), ['Duplicate entry', 'duplicate key value', '1062'])) {
+                    if ($request->expectsJson()) {
+                        return response()->json([
+                            'success' => false,
+                            'message' => 'Catatan internal ini sudah pernah dikirim ke pelapor.',
+                        ], Response::HTTP_CONFLICT);
+                    }
+
+                    return back()->withErrors(['body' => 'Catatan internal ini sudah pernah dikirim ke pelapor.']);
+                }
+
+                throw $e;
+            }
+
+            $replyToTicket->afterCommit($ticket, $result->response, $actor, sendToSocial: true);
+
+            AuditLogger::log(
+                eventType: 'ticket.internal_response_delivered',
+                category: 'ticket',
+                actor: $actor,
+                ticket: $ticket,
+                meta: [
+                    'source_response_id' => $response->id,
+                    'delivered_response_id' => $result->response->id,
+                    'platform' => $ticket->socialPlatform() ?? 'email',
+                ],
+            );
+
+            if ($request->expectsJson()) {
+                $delivered = $result->response->fresh()?->load('socialDelivery');
+                $deliveredStatus = DeliveryStatus::value($delivered?->socialDelivery)
+                    ?? ($delivered?->email_status instanceof EmailStatus
+                        ? $delivered->email_status->value
+                        : $delivered?->email_status);
+
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Tanggapan dijadwalkan dikirim ke pelapor.',
+                    'data' => [
+                        'response_id' => $delivered?->id ?? $result->response->id,
+                        'status' => $deliveredStatus,
+                        'source_flagged' => SystemUiTextDetector::isFlaggedForDelivery($response->message, $ticket),
+                    ],
+                ], Response::HTTP_CREATED);
+            }
+
+            return back()->with('flash', [
+                'success' => 'Catatan internal berhasil dikirimkan ke pelapor.',
+            ]);
+        });
     }
 }

@@ -14,6 +14,8 @@ use App\Models\Setting;
 use App\Models\Ticket;
 use App\Models\User;
 use App\Services\AssignmentModeService;
+use App\Services\ReplyDeliveryPolicy;
+use App\Services\Social\YouTubeOAuthService;
 use App\Services\TicketAssignmentService;
 use App\Services\TicketCacheInvalidator;
 use App\Support\ChannelFilter;
@@ -230,12 +232,19 @@ class InputDataController extends Controller
         $isAdmin = $user?->isAdmin() ?? false;
         $isSelesai = $ticket->status === 'selesai';
 
+        $replyDelivery = $user
+            ? app(ReplyDeliveryPolicy::class)->propsFor($user, $ticket)
+            : ['mode' => 'disabled', 'on_duty_name' => null, 'reason' => null];
+
+        // Tombol Balas mengikuti keputusan server yang sama dengan komposer.
+        $canReply = $replyDelivery['mode'] !== 'disabled';
+
         return $this->renderPage($request, 'input-data/show/index', [
             'from' => 'input-data',
             'can' => [
                 'edit' => ! $isSelesai,
                 'delete' => true,
-                'reply' => $user?->can('reply', $ticket) ?? false,
+                'reply' => $canReply,
                 'reassign' => $isAdmin,
                 'view_assignment_history' => $isAdmin,
             ],
@@ -258,6 +267,9 @@ class InputDataController extends Controller
                 ])->values()->all()
                 : [],
             'activeAssignmentMode' => app(AssignmentModeService::class)->current()->value,
+            'can_deliver' => $replyDelivery['mode'] === 'deliver',
+            'replyDelivery' => $replyDelivery,
+            'youtubeConnected' => $ticket->socialPlatform() === 'youtube' ? app(YouTubeOAuthService::class)->isConnected() : null,
             'ticket' => $this->ticketPayload($ticket),
         ]);
     }

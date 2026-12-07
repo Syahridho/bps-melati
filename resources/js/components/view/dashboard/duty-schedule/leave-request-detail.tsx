@@ -1,3 +1,4 @@
+import { LeaveAttachment } from '@/components/molecules/leave-attachment';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -15,7 +16,7 @@ import { Separator } from '@/components/ui/separator';
 import { formatDate } from '@/lib/duty-date';
 import { type LeaveRequestItem } from '@/types/duty-schedule';
 import { router } from '@inertiajs/react';
-import { Loader2, Paperclip } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -118,14 +119,7 @@ export default function LeaveRequestDetailDialog({ leave, open, onOpenChange, on
                                 <p className="whitespace-pre-line">{leave.reason}</p>
                             </div>
 
-                            {leave.attachment_url ? (
-                                <a
-                                    href={leave.attachment_url}
-                                    className="text-primary flex items-center gap-1 text-xs underline-offset-2 hover:underline"
-                                >
-                                    <Paperclip className="size-3" /> Lihat lampiran
-                                </a>
-                            ) : null}
+                            <LeaveAttachment leave={leave} variant="card" />
 
                             {leave.review_note ? (
                                 <div className="bg-muted/60 rounded-md border p-2">

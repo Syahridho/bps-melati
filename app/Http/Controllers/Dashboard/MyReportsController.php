@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Ticket;
 use App\Models\User;
 use App\Services\AssignmentModeService;
+use App\Support\ChannelFilter;
 use App\Support\LaporanCache;
 use App\Support\LaporanFilter;
 use App\Support\LaporanTicketQuery;
@@ -84,12 +85,13 @@ class MyReportsController extends Controller
             $tickets = $fetchTickets();
         }
 
-        // Agregat tab mengikuti rentang tanggal dan PIC, bukan search/tab aktif.
-        $countParams = ['tab_counts', 'assigned_to' => $user->id, 'from' => $filter->from, 'to' => $filter->to];
+        // Agregat tab mengikuti rentang tanggal, kanal, dan PIC, bukan search/tab aktif.
+        $countParams = ['tab_counts', 'assigned_to' => $user->id, 'from' => $filter->from, 'to' => $filter->to, 'channels' => $filter->channels];
         $fetchCounts = function () use ($filter, $user) {
             $countBaseQuery = Ticket::query()
                 ->where('assigned_to', $user->id)
                 ->where('status', '!=', 'selesai')
+                ->filterByChannels($filter->channels)
                 ->when(! $filter->isSemuaWaktu && $filter->from && $filter->to, function ($q) use ($filter) {
                     $q->where('created_at', '>=', $filter->from.' 00:00:00')
                         ->where('created_at', '<=', $filter->to.' 23:59:59');
@@ -127,6 +129,7 @@ class MyReportsController extends Controller
 
         return $this->renderPage($request, 'my-reports/index', [
             'tickets' => $tickets,
+            'channels' => ChannelFilter::tree(),
             'filters' => $filter->toFilterProps($frontendFilterKey),
             'counts' => $counts,
             'activeAssignmentMode' => app(AssignmentModeService::class)->current()->value,

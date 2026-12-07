@@ -68,6 +68,7 @@ export function mapIncomingReportsToDetailData(ticket: TicketDetail): TicketDeta
             user_name: resp.user_name,
             is_reporter: resp.is_reporter,
             is_system: resp.is_system,
+            is_internal: resp.is_internal,
             sent_at: resp.sent_at,
             created_at: resp.created_at,
             email_status: resp.email_status,
@@ -218,6 +219,7 @@ export function mapInputDataToDetailData(ticket: InputDataTicketDetail): TicketD
             user_name: resp.user_name,
             is_reporter: resp.is_reporter,
             is_system: resp.is_system,
+            is_internal: resp.is_internal,
             sent_at: resp.sent_at,
             created_at: resp.created_at,
             email_status: resp.email_status,
@@ -242,7 +244,7 @@ export function toTicketListEntry(
     routePrefix: string,
     recentlyAnswered: Record<number, string> = {},
     activeAssignmentMode: 'free' | 'claim' | 'round_robin' = 'free',
-    detailQuery: Record<string, string | number | null> = {},
+    detailQuery: Record<string, string | number | number[] | null> = {},
 ): TicketListEntry {
     const title =
         ticket.title && ticket.title.trim().length > 0
@@ -275,5 +277,6 @@ export function toTicketListEntry(
         assigned_to_name: ticket.assigned_to_name ?? null,
         assignment_mode: ticket.assignment_mode ?? undefined,
         show_assignment_mode_badge: ticket.assignment_mode !== undefined && ticket.assignment_mode !== activeAssignmentMode,
+        can_claim: ticket.can_claim ?? false,
     };
 }

@@ -39,6 +39,8 @@ trait BuildsLaporanListPayload
             'assigned_to' => $ticket->assigned_to,
             'assigned_to_name' => $ticket->assignedTo?->name,
             'assignment_mode' => $ticket->assignment_mode,
+            // Hak klaim dihitung di server (mode aktif + PIC kosong + operator).
+            'can_claim' => auth()->user()?->can('claim', $ticket) ?? false,
         ], $this->profanityTicketProps($ticket));
     }
 

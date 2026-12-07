@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Dashboard;
 
+use App\Enums\AssignmentMode;
 use App\Http\Controllers\Concerns\BuildsLaporanListPayload;
 use App\Http\Controllers\Concerns\RendersRolePage;
 use App\Http\Controllers\Controller;
@@ -9,6 +10,9 @@ use App\Http\Requests\UpdateTicketRequest;
 use App\Models\Ticket;
 use App\Models\User;
 use App\Services\AssignmentModeService;
+use App\Services\ReplyDeliveryPolicy;
+use App\Services\Social\DeliveryStatus;
+use App\Services\Social\YouTubeOAuthService;
 use App\Services\TicketCacheInvalidator;
 use App\Support\ChannelFilter;
 use App\Support\LaporanCache;
@@ -45,6 +49,20 @@ class IncomingReportsController extends Controller
             ->filterByChannels($filter->channels)
             ->when($filter->tab !== 'semua', function ($q) use ($filter) {
                 $q->applyTabFilter($filter->tab);
+            })
+            // Tautan banner "Pengiriman balasan tertunda" di dashboard admin.
+            ->when($request->query('delivery') === 'attention', function ($q): void {
+                $cutoff = now()->subMinutes(DeliveryStatus::thresholdMinutes());
+
+                $q->whereHas('responses.socialDelivery', function ($social) use ($cutoff): void {
+                    $social->where(function ($status) use ($cutoff): void {
+                        $status->where('status', 'failed')
+                            ->orWhere(fn ($p) => $p->where('status', 'pending')
+                                ->whereRaw('COALESCE(queued_at, created_at) < ?', [$cutoff]))
+                            ->orWhere(fn ($p) => $p->where('status', 'sending')
+                                ->whereRaw('COALESCE(last_attempt_at, updated_at) < ?', [$cutoff]));
+                    });
+                });
             });
 
         $fetchTickets = function () use ($baseQueryBuilder, $filter) {
@@ -55,7 +73,9 @@ class IncomingReportsController extends Controller
                 ->through(fn (Ticket $ticket) => $this->laporanListTicket($ticket));
         };
 
-        if ($filter->search === '') {
+        // Filter tanggapan bermasalah tidak di-cache agar daftar normal tidak
+        // ikut terfilter pada permintaan berikutnya.
+        if ($filter->search === '' && $request->query('delivery') !== 'attention') {
             $isRecent = ($filter->isSemuaWaktu || (Carbon::parse($filter->to)->isToday() || Carbon::parse($filter->to)->isCurrentMonth()));
             $ttl = $isRecent ? 60 : 3600;
             $tickets = LaporanCache::remember('incoming-reports', 'list', $filter->toCacheParams(), $ttl, $fetchTickets);
@@ -156,13 +176,22 @@ class IncomingReportsController extends Controller
         $user = $request->user();
         $isAdmin = $user?->isAdmin() ?? false;
 
+        $replyDelivery = $user
+            ? app(ReplyDeliveryPolicy::class)->propsFor($user, $ticket)
+            : ['mode' => 'disabled', 'on_duty_name' => null, 'reason' => null];
+
+        // Tombol Balas dan komposer memakai keputusan server yang sama, supaya
+        // operator bertugas hari ini tidak disembunyikan hanya karena bukan PIC.
+        $canReply = $replyDelivery['mode'] !== 'disabled';
+        $canClaim = $user?->can('claim', $ticket) ?? false;
+
         return $this->renderPage($request, 'incoming-reports/show/index', [
             'from' => $fromMyReports ? 'my-reports' : 'incoming-reports',
             'can' => [
                 'edit' => false,
                 'delete' => false,
-                'reply' => $user?->can('reply', $ticket) ?? false,
-                'claim' => $user?->can('claim', $ticket) ?? false,
+                'reply' => $canReply,
+                'claim' => $canClaim,
                 'reassign' => $isAdmin,
                 'view_assignment_history' => $isAdmin,
             ],
@@ -185,8 +214,34 @@ class IncomingReportsController extends Controller
                 ])->values()->all()
                 : [],
             'activeAssignmentMode' => app(AssignmentModeService::class)->current()->value,
+            'can_claim' => $canClaim,
+            'claimedBy' => $ticket->assignedTo?->name,
+            'claimed_by' => $ticket->assignedTo?->name,
+            'claim_block_reason' => $canClaim ? null : $this->claimBlockReason($user, $ticket),
+            'can_deliver' => $replyDelivery['mode'] === 'deliver',
+            'replyDisabledReason' => $replyDelivery['reason'] ?? null,
+            'reply_disabled_reason' => $replyDelivery['reason'] ?? null,
+            'replyDelivery' => $replyDelivery,
+            'youtubeConnected' => $ticket->socialPlatform() === 'youtube' ? app(YouTubeOAuthService::class)->isConnected() : null,
             'ticket' => $this->ticketPayload($ticket),
         ]);
+    }
+
+    private function claimBlockReason(?User $user, Ticket $ticket): ?string
+    {
+        if ($user === null) {
+            return null;
+        }
+
+        if ($ticket->assigned_to !== null) {
+            return 'Tiket sudah diambil oleh '.($ticket->assignedTo?->name ?? 'operator lain').'.';
+        }
+
+        if (app(AssignmentModeService::class)->current() !== AssignmentMode::Claim) {
+            return 'Mode penanganan saat ini bukan Ambil Tiket.';
+        }
+
+        return null;
     }
 
     /**

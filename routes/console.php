@@ -51,6 +51,17 @@ foreach (['youtube', 'facebook', 'instagram'] as $platform) {
         });
 }
 
+// Heartbeat worker/scheduler untuk banner & endpoint kesehatan antrean admin.
+Schedule::command('queue:heartbeat')
+    ->everyMinute()
+    ->withoutOverlapping(2);
+
+// Beri tahu admin sekali per tanggapan yang macet dikirim ke kanal.
+Schedule::command('social:mark-stuck-replies')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(2);
+
 // Ingatkan admin bila operator piket hari ini belum login melewati toleransi.
 Schedule::command('duty:notify-missing-logins')
     ->weekdays()

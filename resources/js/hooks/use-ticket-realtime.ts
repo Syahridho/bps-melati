@@ -39,7 +39,7 @@ export interface UseTicketRealtimeOptions {
     onResponse: (response: TicketResponseItem) => void;
     onEmailStatusUpdate?: (event: EmailStatusEvent) => void;
     onSocialStatusUpdate?: (event: SocialStatusEvent) => void;
-    onStatusChange: (status: TicketBroadcastEvent['status'], version: number) => void;
+    onStatusChange: (status: TicketBroadcastEvent['status'], version: number, event: TicketBroadcastEvent) => void;
     onCompleted?: (completedAt?: string | null, rating?: number | null) => void;
 }
 
@@ -113,7 +113,7 @@ export function useTicketRealtime({
             const eventVersion = typeof event.version === 'number' ? event.version : 0;
 
             setVersion((prev) => Math.max(prev, eventVersion));
-            handlers.current.onStatusChange(event.status, eventVersion);
+            handlers.current.onStatusChange(event.status, eventVersion, event);
 
             if (event.status === 'selesai') {
                 const completedAt = 'completed_at' in event ? event.completed_at : null;

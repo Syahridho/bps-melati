@@ -59,6 +59,9 @@ class TicketUpdated implements ShouldBroadcastNow
             'ticket_number' => $this->ticket->ticket_number,
             'status' => $this->ticket->status,
             'version' => $this->ticket->version,
+            'assigned_to' => $this->ticket->assigned_to,
+            'assigned_to_name' => $this->ticket->assignedTo?->name,
+            'assignment_mode' => $this->ticket->assignment_mode,
             'actor_id' => $this->actorId,
             'completed_at' => $this->ticket->completed_at?->toIso8601String(),
             'rating' => $this->ticket->rating,
@@ -66,7 +69,7 @@ class TicketUpdated implements ShouldBroadcastNow
             'rated_at' => $this->ticket->rated_at?->toIso8601String(),
         ];
 
-        if ($this->response !== null) {
+        if ($this->response !== null && ! (bool) $this->response->is_internal) {
             $payload['response'] = TicketResponsePayload::from(
                 $this->response,
                 $this->ticket,

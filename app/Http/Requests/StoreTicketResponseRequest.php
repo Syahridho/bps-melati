@@ -4,6 +4,8 @@ namespace App\Http\Requests;
 
 use App\Models\Ticket;
 use App\Rules\NotRepeatedText;
+use App\Rules\NotSystemUiText;
+use App\Services\ReplyDeliveryPolicy;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -19,7 +21,9 @@ class StoreTicketResponseRequest extends FormRequest
         }
 
         if ($ticket instanceof Ticket) {
-            return $user->can('reply', $ticket);
+            // Satu sumber keputusan: operator bertugas hari ini lolos walau
+            // bukan PIC, sementara operator lain tetap ditolak.
+            return app(ReplyDeliveryPolicy::class)->decide($user, $ticket) !== ReplyDeliveryPolicy::FORBIDDEN;
         }
 
         return $user->isAdmin() || $user->isOperator();
@@ -44,7 +48,7 @@ class StoreTicketResponseRequest extends FormRequest
     {
         return [
             'response_type' => ['required', 'in:respon_awal,respon_substantif'],
-            'response_message' => ['required', 'string', 'min:10', 'max:5000', new NotRepeatedText],
+            'response_message' => ['required', 'string', 'min:10', 'max:5000', new NotRepeatedText, new NotSystemUiText],
             'response_attachments' => ['nullable', 'array', 'max:3'],
             'response_attachments.*' => [
                 'file',

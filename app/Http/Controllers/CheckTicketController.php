@@ -80,7 +80,7 @@ class CheckTicketController extends Controller
                         'size' => $attachment->size,
                     ])->values()->all(),
                     'responses' => $t->responses
-                        ->filter(fn ($response) => ! (bool) $response->is_system)
+                        ->filter(fn ($response) => ! (bool) $response->is_system && ! (bool) $response->is_internal)
                         ->sortBy(fn ($response) => ($response->sent_at ?? $response->created_at)->getTimestamp())
                         ->values()
                         ->map(function ($response) use ($t, $filter) {

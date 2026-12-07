@@ -36,7 +36,8 @@ class FacebookCommentReplier implements SocialCommentReplier
 
         // Versi Graph API harus sama dengan yang dipakai FacebookCommentFetcher.
         $version = trim((string) config('services.meta.graph_version', 'v19.0'));
-        $timeout = max(5, (int) config('services.social_import.reply.timeout', 20));
+        $timeout = max(5, (int) config('services.social_import.reply.timeout', 15));
+        $connectTimeout = max(2, (int) config('services.social_import.reply.connect_timeout', 5));
 
         // Catatan: komentar Facebook dibalas lewat endpoint /comments (bukan /replies
         // seperti Instagram), dan ID komentar dipakai apa adanya: {post-id}_{comment-id}.
@@ -45,6 +46,7 @@ class FacebookCommentReplier implements SocialCommentReplier
         try {
             $response = Http::withToken($token)
                 ->asForm()
+                ->connectTimeout($connectTimeout)
                 ->timeout($timeout)
                 ->post($url, [
                     'message' => $message,

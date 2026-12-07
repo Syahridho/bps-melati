@@ -44,6 +44,7 @@ export default function ShowMyReportView() {
         assignableOperators = [],
         assignmentLogs = [],
         activeAssignmentMode = 'free',
+        replyDelivery,
         from,
     } = usePage<ShowProps>().props;
     const { url } = usePage();
@@ -242,6 +243,9 @@ export default function ShowMyReportView() {
                 getResendSocialUrl={(response) =>
                     route(`${routePrefix}.incoming-reports.responses.resend-social`, { ticket: ticket.id, response: response.id })
                 }
+                getResendSocialUrlFor={(responseId) =>
+                    route(`${routePrefix}.incoming-reports.responses.resend-social`, { ticket: ticket.id, response: responseId })
+                }
                 showOriginal={showOriginal}
                 onToggle={toggleOriginal}
                 footerExtra={
@@ -264,6 +268,7 @@ export default function ShowMyReportView() {
                             viewers={live.viewers}
                             typingNames={live.typingNames}
                             socialPlatform={extractSocialPlatform(ticket.source_app)}
+                            replyDelivery={replyDelivery}
                         />
                     ) : undefined
                 }

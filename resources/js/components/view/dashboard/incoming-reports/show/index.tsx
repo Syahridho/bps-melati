@@ -44,6 +44,8 @@ export default function ShowIncomingReportsView() {
         assignableOperators = [],
         assignmentLogs = [],
         activeAssignmentMode = 'free',
+        replyDelivery,
+        youtubeConnected = null,
         from,
     } = usePage<ShowProps>().props;
     const { url } = usePage();
@@ -86,6 +88,8 @@ export default function ShowIncomingReportsView() {
         ...ticket,
         status: live.status,
         completed_at: live.completedAt,
+        assigned_to: live.assignedTo,
+        assigned_to_name: live.assignedToName,
         responses: live.responses,
     });
 
@@ -164,14 +168,15 @@ export default function ShowIncomingReportsView() {
                     badges={
                         <TicketAssignmentBadges
                             assignedToName={detailData.assigned_to_name}
-                            assignmentMode={detailData.assignment_mode}
-                            activeAssignmentMode={activeAssignmentMode}
+                            assignmentMode={activeAssignmentMode}
+                            recordedAssignmentMode={ticket.assignment_mode}
+                            alwaysShowMode
                             isOrphaned={detailData.is_orphaned}
                         />
                     }
                     actions={
                         <>
-                            {perms.claim && <TicketClaimButton ticketId={ticket.id} />}
+                            {perms.claim && !live.assignedTo && <TicketClaimButton ticketId={ticket.id} />}
                             {perms.reassign && (
                                 <Button type="button" variant="outline" onClick={() => setIsReassignOpen(true)} className="gap-2">
                                     <UserRoundCog className="size-4" />
@@ -242,6 +247,25 @@ export default function ShowIncomingReportsView() {
                 getResendSocialUrl={(response) =>
                     route(`${routePrefix}.incoming-reports.responses.resend-social`, { ticket: ticket.id, response: response.id })
                 }
+                getResendSocialUrlFor={(responseId) =>
+                    route(`${routePrefix}.incoming-reports.responses.resend-social`, { ticket: ticket.id, response: responseId })
+                }
+                canDeliverInternal={replyDelivery?.mode === 'deliver'}
+                getDeliverInternalUrl={(response) =>
+                    route(`${routePrefix}.incoming-reports.responses.deliver-internal`, { ticket: ticket.id, response: response.id })
+                }
+                deliveryTargetLabel={
+                    extractSocialPlatform(ticket.source_app)
+                        ? extractSocialPlatform(ticket.source_app) === 'youtube'
+                            ? 'YouTube'
+                            : extractSocialPlatform(ticket.source_app) === 'instagram'
+                              ? 'Instagram'
+                              : 'Facebook'
+                        : 'Email'
+                }
+                reporterName={ticket.reporter_name}
+                youtubeConnected={youtubeConnected}
+                socialPlatform={extractSocialPlatform(ticket.source_app)}
                 showOriginal={showOriginal}
                 onToggle={toggleOriginal}
                 footerExtra={
@@ -264,7 +288,13 @@ export default function ShowIncomingReportsView() {
                             viewers={live.viewers}
                             typingNames={live.typingNames}
                             socialPlatform={extractSocialPlatform(ticket.source_app)}
+                            replyDelivery={replyDelivery}
+                            youtubeConnected={youtubeConnected}
                         />
+                    ) : perms.claim && live.status !== 'selesai' ? (
+                        <p className="text-muted-foreground text-sm">
+                            {replyDelivery?.reason ?? 'Ambil tiket terlebih dahulu untuk membalas laporan ini.'}
+                        </p>
                     ) : !perms.reply &&
                       auth.user.role !== 'admin' &&
                       live.status !== 'selesai' &&
