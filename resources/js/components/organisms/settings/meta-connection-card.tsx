@@ -145,6 +145,58 @@ export function MetaConnectionCard({ connection }: { connection?: MetaConnection
                     </div>
                 )}
 
+                {connection?.dm && (
+                    <div className="space-y-1.5 rounded-md border p-3 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold">Izin DM (Private Reply)</span>
+                            <Badge
+                                variant="outline"
+                                className={
+                                    connection.dm.facebook_messaging_granted && connection.dm.instagram_messaging_granted
+                                        ? 'border-emerald-500/30 text-emerald-700 dark:text-emerald-400'
+                                        : 'border-amber-500/40 text-amber-700 dark:text-amber-300'
+                                }
+                            >
+                                {connection.dm.facebook_messaging_granted && connection.dm.instagram_messaging_granted
+                                    ? 'Siap'
+                                    : 'Sebagian / Kurang'}
+                            </Badge>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                            <Badge
+                                variant="outline"
+                                className={
+                                    connection.dm.facebook_messaging_granted
+                                        ? 'border-emerald-500/30 text-emerald-700 dark:text-emerald-400'
+                                        : 'border-amber-500/40 text-amber-700 dark:text-amber-300'
+                                }
+                            >
+                                Facebook ({connection.dm.facebook_required_scope}):{' '}
+                                {connection.dm.facebook_messaging_granted ? 'Terpenuhi' : 'Kurang'}
+                            </Badge>
+                            <Badge
+                                variant="outline"
+                                className={
+                                    connection.dm.instagram_messaging_granted
+                                        ? 'border-emerald-500/30 text-emerald-700 dark:text-emerald-400'
+                                        : 'border-amber-500/40 text-amber-700 dark:text-amber-300'
+                                }
+                            >
+                                Instagram ({connection.dm.instagram_granted_scope ?? connection.dm.instagram_accepted_scopes.join(' / ')}):{' '}
+                                {connection.dm.instagram_messaging_granted ? 'Terpenuhi' : 'Kurang'}
+                            </Badge>
+                        </div>
+                        {(!connection.dm.facebook_messaging_granted || !connection.dm.instagram_messaging_granted) && (
+                            <p className="text-amber-700 dark:text-amber-400">
+                                Opsi DM dinonaktifkan untuk platform yang izinnya belum terpenuhi.
+                            </p>
+                        )}
+                        {connection.is_development_mode && (
+                            <p className="text-muted-foreground">Mode pengembangan: DM hanya sampai ke akun ber-peran di app.</p>
+                        )}
+                    </div>
+                )}
+
                 {connection?.last_error && (
                     <p role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
                         {connection.last_error}

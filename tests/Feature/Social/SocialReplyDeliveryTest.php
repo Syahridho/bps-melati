@@ -308,9 +308,11 @@ test('social import skips own replies and case-insensitive instagram own account
 test('facebook ticket reply targets the full Graph comment id and stores platform_reply_id', function () {
     Event::fake([TicketResponseSocialStatusUpdated::class]);
     config([
+        'services.meta.page_id' => '1508992122294273',
         'services.meta.page_token' => 'secret-token',
         'services.meta.graph_version' => 'v19.0',
     ]);
+    Cache::forget('meta:page_token:1508992122294273');
 
     $admin = User::factory()->create(['role' => UserRole::Admin]);
     $commentId = '122095171419568782_1611601573605865';
@@ -330,6 +332,10 @@ test('facebook ticket reply targets the full Graph comment id and stores platfor
     ]);
 
     Http::fake([
+        'https://graph.facebook.com/v19.0/1508992122294273?*' => Http::response([
+            'id' => '1508992122294273',
+            'access_token' => 'secret-page-token',
+        ], 200),
         'https://graph.facebook.com/v19.0/'.$commentId.'/comments' => Http::response([
             'id' => '122095171419568782_9988776655443322',
         ], 200),

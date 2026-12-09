@@ -9,7 +9,9 @@ use App\Rules\NotRepeatedText;
 use App\Rules\NotSystemUiText;
 use App\Rules\SafeSocialReplyText;
 use App\Services\ReplyDeliveryPolicy;
+use App\Services\Social\ComposeReplyText;
 use App\Services\Social\InstagramReplyTargetResolver;
+use App\Services\Social\PrivateReplyEligibility;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -80,13 +82,17 @@ class StoreTicketResponseRequest extends FormRequest
         $isPublic = $this->isPublicSocialReply($ticket);
         [$primaryTag, $extraTags] = $this->replyTags($ticket);
 
+        $maxPublicRule = $platform === 'facebook'
+            ? 'max:'.max(100, (int) config('social_reply.facebook.max_length', 8000))
+            : 'max:2200';
+
         return [
             'response_type' => ['required', 'in:respon_awal,respon_substantif'],
             'response_message' => array_values(array_filter([
                 'required',
                 'string',
                 'min:10',
-                $isPublic ? 'max:2200' : 'max:5000',
+                $isPublic ? $maxPublicRule : 'max:5000',
                 new NotRepeatedText,
                 new NotSystemUiText,
                 ($isPublic && $platform !== null) ? new MeaningfulPublicReplyText : null,
@@ -111,7 +117,41 @@ class StoreTicketResponseRequest extends FormRequest
             'expected_version' => ['nullable', 'integer', 'min:0'],
             // Opsional: kirim balasan ke media sosial asal tiket (default true untuk tiket sosmed).
             'send_to_social' => ['nullable', 'boolean'],
+            'reply_channel' => ['nullable', 'in:comment,dm,both'],
+            'tag_reporter' => ['nullable', 'boolean'],
         ];
+    }
+
+    public function resolvedTagReporter(?Ticket $ticket = null): bool
+    {
+        $target = $ticket ?? $this->route('ticket');
+        if (! $target instanceof Ticket || $target->socialPlatform() !== 'facebook') {
+            return false;
+        }
+
+        if ($this->boolean('force_internal') || ! $this->isPublicSocialReply($target)) {
+            return false;
+        }
+
+        if ($this->resolvedReplyChannel() === 'dm') {
+            return false;
+        }
+
+        if ($this->has('tag_reporter')) {
+            return $this->boolean('tag_reporter');
+        }
+
+        $composer = app(ComposeReplyText::class);
+
+        return $composer->sanitizeFacebookUserId($target->external_author_handle) !== null
+            || $composer->sanitizeFacebookName($target->reporter_name) !== null;
+    }
+
+    public function resolvedReplyChannel(): string
+    {
+        $channel = (string) $this->input('reply_channel', 'comment');
+
+        return in_array($channel, ['comment', 'dm', 'both'], true) ? $channel : 'comment';
     }
 
     /**
@@ -134,6 +174,26 @@ class StoreTicketResponseRequest extends FormRequest
                     $targetResponse = is_numeric($replyToResponseId) ? TicketResponse::find((int) $replyToResponseId) : null;
                     if ($targetResponse === null || (int) $targetResponse->ticket_id !== (int) $ticket->id) {
                         $validator->errors()->add('reply_to_id', 'Tanggapan yang dibalas tidak ditemukan pada laporan ini.');
+
+                        return;
+                    }
+                }
+
+                $replyChannel = $this->resolvedReplyChannel();
+                $sendToSocial = $this->has('send_to_social') ? $this->boolean('send_to_social') : true;
+                if (! $this->boolean('force_internal') && $sendToSocial && in_array($replyChannel, ['dm', 'both'], true)) {
+                    $bubble = $ticket;
+                    $replyToCommentId = $this->input('reply_to_comment_id');
+                    if ($ticket->socialPlatform() === 'instagram' && is_numeric($replyToCommentId) && (int) $replyToCommentId !== $ticket->id) {
+                        $candidate = Ticket::find((int) $replyToCommentId);
+                        if ($candidate !== null) {
+                            $bubble = $candidate;
+                        }
+                    }
+
+                    $eligibility = app(PrivateReplyEligibility::class)->forTicket($ticket, $bubble);
+                    if (! $eligibility['eligible']) {
+                        $validator->errors()->add('reply_channel', $eligibility['reason'] ?? 'DM tidak dapat dikirim untuk komentar ini.');
 
                         return;
                     }
@@ -205,7 +265,26 @@ class StoreTicketResponseRequest extends FormRequest
      */
     private function replyTags(?Ticket $ticket): array
     {
-        if (! $ticket instanceof Ticket || $ticket->socialPlatform() !== 'instagram') {
+        if (! $ticket instanceof Ticket) {
+            return [null, []];
+        }
+
+        if ($ticket->socialPlatform() === 'facebook') {
+            if (! $this->resolvedTagReporter($ticket)) {
+                return [null, []];
+            }
+
+            $composer = app(ComposeReplyText::class);
+            $userId = $composer->sanitizeFacebookUserId($ticket->external_author_handle);
+            $name = $composer->sanitizeFacebookName($ticket->reporter_name);
+            $realTag = $userId !== null ? '@['.$userId.']' : '';
+            $textTag = $name !== null ? '@'.$name : '';
+            $longestTag = mb_strlen($realTag) >= mb_strlen($textTag) ? $realTag : $textTag;
+
+            return [$longestTag !== '' ? $longestTag : null, []];
+        }
+
+        if ($ticket->socialPlatform() !== 'instagram') {
             return [null, []];
         }
 

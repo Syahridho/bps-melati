@@ -5,6 +5,7 @@ use App\Services\Social\Reply\InstagramCommentReplier;
 use App\Services\Social\Reply\SocialCommentReplierResolver;
 use App\Services\Social\Reply\YouTubeCommentReplier;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
@@ -113,15 +114,21 @@ test('instagram comment replier maps permanent errors (invalid token, permission
 
 test('facebook comment replier posts reply to /comments with full comment id and returns platform_reply_id', function () {
     config([
+        'services.meta.page_id' => '1508992122294273',
         'services.meta.page_token' => 'secret-meta-token-xyz',
         'services.meta.graph_version' => 'v19.0',
     ]);
+    Cache::forget('meta:page_token:1508992122294273');
 
     Log::spy();
 
     $commentId = '122095171419568782_1611601573605865';
 
     Http::fake([
+        'https://graph.facebook.com/v19.0/1508992122294273?*' => Http::response([
+            'id' => '1508992122294273',
+            'access_token' => 'secret-meta-page-token-abc',
+        ], 200),
         'https://graph.facebook.com/v19.0/'.$commentId.'/comments' => Http::response([
             'id' => '122095171419568782_9988776655443322',
         ], 200),
@@ -135,22 +142,30 @@ test('facebook comment replier posts reply to /comments with full comment id and
 
     Http::assertSent(function ($request) use ($commentId): bool {
         return $request->url() === 'https://graph.facebook.com/v19.0/'.$commentId.'/comments'
-            && $request->hasHeader('Authorization', 'Bearer secret-meta-token-xyz')
+            && $request->hasHeader('Authorization', 'Bearer secret-meta-page-token-abc')
             && $request['message'] === 'Terima kasih telah menghubungi BPS Riau.';
     });
 
     Log::shouldNotHaveReceived('warning', function ($msg, $context = []): bool {
-        return str_contains(json_encode([$msg, $context]) ?: '', 'secret-meta-token-xyz');
+        $encoded = json_encode([$msg, $context]) ?: '';
+
+        return str_contains($encoded, 'secret-meta-token-xyz') || str_contains($encoded, 'secret-meta-page-token-abc');
     });
 });
 
 test('facebook comment replier maps retryable errors (rate limit, temporary, 5xx, timeout)', function () {
     config([
+        'services.meta.page_id' => '1508992122294273',
         'services.meta.page_token' => 'secret-meta-token-xyz',
         'services.meta.graph_version' => 'v19.0',
     ]);
+    Cache::forget('meta:page_token:1508992122294273');
 
     Http::fake([
+        'https://graph.facebook.com/v19.0/1508992122294273?*' => Http::response([
+            'id' => '1508992122294273',
+            'access_token' => 'secret-meta-page-token-abc',
+        ], 200),
         'https://graph.facebook.com/v19.0/c-rate/comments' => Http::response([
             'error' => ['code' => 4, 'message' => 'Application request limit reached'],
         ], 429),
@@ -187,11 +202,17 @@ test('facebook comment replier maps retryable errors (rate limit, temporary, 5xx
 
 test('facebook comment replier maps permanent errors (invalid token, permission, missing comment)', function () {
     config([
+        'services.meta.page_id' => '1508992122294273',
         'services.meta.page_token' => 'secret-meta-token-xyz',
         'services.meta.graph_version' => 'v19.0',
     ]);
+    Cache::forget('meta:page_token:1508992122294273');
 
     Http::fake([
+        'https://graph.facebook.com/v19.0/1508992122294273?*' => Http::response([
+            'id' => '1508992122294273',
+            'access_token' => 'secret-meta-page-token-abc',
+        ], 200),
         'https://graph.facebook.com/v19.0/c-token/comments' => Http::response([
             'error' => ['code' => 190, 'message' => 'Invalid OAuth access token.'],
         ], 401),

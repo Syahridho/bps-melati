@@ -15,6 +15,7 @@ export interface SocialDeliveryInfo {
     id: number;
     platform: 'instagram' | 'facebook' | 'youtube' | string;
     status: 'pending' | 'sending' | 'sent' | 'failed' | 'skipped' | 'stuck' | string;
+    reply_channel?: 'comment' | 'dm' | 'both' | string | null;
     platform_reply_id?: string | null;
     external_url?: string | null;
     last_error_code?: string | null;
@@ -23,6 +24,16 @@ export interface SocialDeliveryInfo {
     queued_at?: string | null;
     last_attempt_at?: string | null;
     attempts?: number;
+    tag_requested?: boolean;
+    tag_mode?: 'real' | 'text_only' | 'none' | string | null;
+    tag_error_code?: string | null;
+    tag_error_message?: string | null;
+    dm_status?: 'pending' | 'sending' | 'sent' | 'failed' | 'skipped' | null;
+    dm_message_id?: string | null;
+    dm_error_code?: string | null;
+    dm_error_subcode?: string | null;
+    dm_error_message?: string | null;
+    dm_sent_at?: string | null;
 }
 
 export interface DeliveredResponseInfo {

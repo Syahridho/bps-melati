@@ -53,8 +53,14 @@ class TicketResponsePayload
 
         if ($response->socialDelivery !== null) {
             $socialStatus = DeliveryStatus::value($response->socialDelivery);
+            $dmStatus = $response->socialDelivery->dm_status?->value;
+            $pendingStates = ['pending', 'sending', 'stuck', 'failed'];
 
-            return in_array($socialStatus, ['pending', 'sending', 'stuck', 'failed'], true) ? 'pending' : 'sent';
+            $commentPending = ($response->socialDelivery->reply_channel ?? 'comment') !== 'dm'
+                && in_array($socialStatus, $pendingStates, true);
+            $dmPending = $dmStatus !== null && in_array($dmStatus, $pendingStates, true);
+
+            return ($commentPending || $dmPending) ? 'pending' : 'sent';
         }
 
         $emailStatus = $response->email_status instanceof EmailStatus
@@ -223,6 +229,7 @@ class TicketResponsePayload
             'social_delivery' => (! $hideDeliveryStatus && $socialDelivery !== null) ? [
                 'id' => $socialDelivery->id,
                 'platform' => $socialDelivery->platform,
+                'reply_channel' => $socialDelivery->reply_channel ?? 'comment',
                 'status' => $socialStatus,
                 'platform_reply_id' => $socialDelivery->platform_reply_id,
                 'external_url' => ($socialDelivery->platform === 'youtube' && filled($socialDelivery->platform_reply_id) && filled($ticket->external_parent_id))
@@ -234,6 +241,16 @@ class TicketResponsePayload
                 'queued_at' => $socialDelivery->queued_at?->toIso8601String(),
                 'last_attempt_at' => $socialDelivery->last_attempt_at?->toIso8601String(),
                 'attempts' => (int) $socialDelivery->attempts,
+                'tag_requested' => (bool) $socialDelivery->tag_requested,
+                'tag_mode' => $socialDelivery->tag_mode,
+                'tag_error_code' => $socialDelivery->tag_error_code,
+                'tag_error_message' => $socialDelivery->tag_error_message,
+                'dm_status' => $socialDelivery->dm_status?->value,
+                'dm_message_id' => $socialDelivery->dm_message_id,
+                'dm_error_code' => $socialDelivery->dm_error_code,
+                'dm_error_subcode' => $socialDelivery->dm_error_subcode,
+                'dm_error_message' => $socialDelivery->dm_error_message,
+                'dm_sent_at' => $socialDelivery->dm_sent_at?->toIso8601String(),
             ] : null,
             'attachments' => $response->attachments->map(fn ($attachment) => [
                 'id' => $attachment->id,

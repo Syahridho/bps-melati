@@ -9,9 +9,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { type TimelineReplyTarget } from '@/components/organisms/ticket-detail/unified-chat-timeline';
 import { useInputDataAttachments as useAttachments } from '@/hooks/use-input-data-attachments';
-import { PresenceMember, type ReplyConflict, type ReplyDeliveryInfo, type Status } from '@/types/incoming-reports';
+import { buildFacebookTagPreview, sanitizeFacebookDisplayName } from '@/lib/social-reply-tags';
+import { PresenceMember, type PrivateReplyEligibilityInfo, type ReplyConflict, type ReplyDeliveryInfo, type Status } from '@/types/incoming-reports';
 import { useForm } from '@inertiajs/react';
-import { AlertTriangle, CornerDownRight, LoaderCircle, Lock, Send, X } from 'lucide-react';
+import { AlertTriangle, CornerDownRight, Info, LoaderCircle, Lock, MessageSquare, Send, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -40,7 +41,9 @@ interface ReplyFormProps {
     currentUserId: number;
     typingNames?: string[] | null | undefined;
     socialPlatform?: SocialPlatform | null;
+    reporterName?: string | null;
     replyDelivery?: ReplyDeliveryInfo;
+    privateReply?: PrivateReplyEligibilityInfo | null;
     youtubeConnected?: boolean | null;
     /** Bubble Instagram yang dibalas (ID tiket server, bukan username klien). */
     replyToTicketId?: number | null;
@@ -70,7 +73,9 @@ export function IncomingReportsReplyForm({
     currentUserId,
     typingNames,
     socialPlatform = null,
+    reporterName = null,
     replyDelivery,
+    privateReply = null,
     youtubeConnected = null,
     replyToTicketId = null,
     replyToUsername = null,
@@ -98,6 +103,10 @@ export function IncomingReportsReplyForm({
     const isInternalMode = deliveryMode === 'internal';
     const isDisabledMode = deliveryMode === 'disabled';
     const allowSocialSend = Boolean(socialPlatform && !isInternalMode && !isDisabledMode);
+    const supportsDmChannel = allowSocialSend && (socialPlatform === 'facebook' || socialPlatform === 'instagram');
+    const dmEligible = Boolean(privateReply?.eligible);
+    const cleanFacebookReporterName = socialPlatform === 'facebook' ? sanitizeFacebookDisplayName(reporterName) : null;
+    const defaultFacebookTag = socialPlatform === 'facebook' && Boolean(cleanFacebookReporterName);
 
     const { data, setData, post, transform, processing, errors, reset, clearErrors } = useForm({
         response_type: defaultType,
@@ -106,6 +115,8 @@ export function IncomingReportsReplyForm({
         idempotency_key: idempotencyKey,
         expected_version: expectedVersion,
         send_to_social: allowSocialSend,
+        reply_channel: 'comment' as 'comment' | 'dm' | 'both',
+        tag_reporter: defaultFacebookTag,
         reply_to_comment_id: replyToTicketId,
         reply_to_id: null as number | null,
         force_internal: false,
@@ -141,6 +152,8 @@ export function IncomingReportsReplyForm({
             idempotency_key: key,
             expected_version: expectedVersion,
             send_to_social: allowSocialSend,
+            reply_channel: 'comment' as const,
+            tag_reporter: defaultFacebookTag,
             reply_to_comment_id: replyTarget?.kind === 'ticket' ? replyTarget.id : replyToTicketId,
             reply_to_id: replyTarget?.kind === 'response' ? replyTarget.id : null,
             force_internal: false,
@@ -270,6 +283,11 @@ export function IncomingReportsReplyForm({
 
         transform((current) => ({
             ...current,
+            reply_channel: current.send_to_social ? current.reply_channel : 'comment',
+            tag_reporter:
+                current.send_to_social && socialPlatform === 'facebook' && current.reply_channel !== 'dm'
+                    ? current.tag_reporter
+                    : false,
             force_internal: false,
         }));
 
@@ -294,6 +312,7 @@ export function IncomingReportsReplyForm({
                 // Sengaja tidak reset(): draft harus tetap utuh saat konflik atau error.
                 const specificError =
                     formErrors.response_message ??
+                    formErrors.reply_channel ??
                     formErrors.response_type ??
                     formErrors.response_attachments ??
                     Object.values(formErrors)[0];
@@ -341,6 +360,7 @@ export function IncomingReportsReplyForm({
             onError: (formErrors) => {
                 const specificError =
                     formErrors.response_message ??
+                    formErrors.reply_channel ??
                     formErrors.response_type ??
                     formErrors.response_attachments ??
                     Object.values(formErrors)[0];
@@ -570,28 +590,133 @@ export function IncomingReportsReplyForm({
             />
 
             {allowSocialSend && socialPlatform && (
-                <div className="bg-muted/40 flex items-start gap-3 rounded-lg border p-3">
-                    <Checkbox
-                        id="send-to-social"
-                        checked={data.send_to_social}
-                        onCheckedChange={(checked) => {
-                            setData('send_to_social', Boolean(checked));
+                <div className="bg-muted/40 space-y-3 rounded-lg border p-3">
+                    <div className="flex items-start gap-3">
+                        <Checkbox
+                            id="send-to-social"
+                            checked={data.send_to_social}
+                            onCheckedChange={(checked) => {
+                                const next = Boolean(checked);
+                                setData('send_to_social', next);
 
-                            if (!checked) {
-                                setSocialConfirming(false);
-                            }
-                        }}
-                        className="mt-0.5"
-                    />
-                    <div className="space-y-1">
-                        <Label htmlFor="send-to-social" className="flex cursor-pointer items-center gap-1.5 text-sm font-medium">
-                            <SocialPlatformIcon platform={socialPlatform} className="size-4" />
-                            <span>Kirim juga sebagai balasan di {socialPlatformLabel(socialPlatform)}</span>
-                        </Label>
-                        <p className="text-muted-foreground text-xs">
-                            Balasan ini akan tampil secara <strong>publik</strong> di bawah komentar asli pada {socialPlatformLabel(socialPlatform)}.
-                        </p>
+                                if (!next) {
+                                    setSocialConfirming(false);
+                                    setData('reply_channel', 'comment');
+                                }
+                            }}
+                            className="mt-0.5"
+                        />
+                        <div className="space-y-1">
+                            <Label htmlFor="send-to-social" className="flex cursor-pointer items-center gap-1.5 text-sm font-medium">
+                                <SocialPlatformIcon platform={socialPlatform} className="size-4" />
+                                <span>Kirim juga sebagai balasan di {socialPlatformLabel(socialPlatform)}</span>
+                            </Label>
+                            <p className="text-muted-foreground text-xs">
+                                {supportsDmChannel && data.reply_channel === 'dm'
+                                    ? `Balasan ini akan dikirim sebagai DM (Private Reply) ke pelapor di ${socialPlatformLabel(socialPlatform)}.`
+                                    : supportsDmChannel && data.reply_channel === 'both'
+                                      ? `Balasan ini akan dikirim ke komentar publik dan DM (Private Reply) di ${socialPlatformLabel(socialPlatform)}.`
+                                      : `Balasan ini akan tampil secara publik di bawah komentar asli pada ${socialPlatformLabel(socialPlatform)}.`}
+                            </p>
+                        </div>
                     </div>
+
+                    {supportsDmChannel && data.send_to_social && (
+                        <div className="border-border/70 space-y-2 border-t pt-2.5 pl-7">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-foreground flex items-center gap-1.5 text-xs font-medium">
+                                    <MessageSquare className="size-3.5" />
+                                    Kanal pengiriman
+                                </span>
+                                {privateReply?.remaining_label && dmEligible ? (
+                                    <span className="text-muted-foreground text-[11px]">{privateReply.remaining_label}</span>
+                                ) : null}
+                            </div>
+
+                            <ToggleGroup
+                                type="single"
+                                value={data.reply_channel}
+                                onValueChange={(value) => {
+                                    if (value !== 'comment' && value !== 'dm' && value !== 'both') {
+                                        return;
+                                    }
+                                    if ((value === 'dm' || value === 'both') && !dmEligible) {
+                                        return;
+                                    }
+                                    setData('reply_channel', value);
+                                    setSocialConfirming(false);
+                                    clearErrors('reply_channel');
+                                }}
+                                variant="outline"
+                                size="sm"
+                                className="justify-start"
+                            >
+                                <ToggleGroupItem value="comment" className="text-xs">
+                                    Komentar
+                                </ToggleGroupItem>
+                                <ToggleGroupItem value="dm" disabled={!dmEligible} className="text-xs">
+                                    DM
+                                </ToggleGroupItem>
+                                <ToggleGroupItem value="both" disabled={!dmEligible} className="text-xs">
+                                    Komentar + DM
+                                </ToggleGroupItem>
+                            </ToggleGroup>
+
+                            {!dmEligible && privateReply?.reason ? (
+                                <p className="text-amber-700 dark:text-amber-400 text-[11px]">{privateReply.reason}</p>
+                            ) : null}
+
+                            {privateReply?.is_development_mode ? (
+                                <p className="text-muted-foreground flex items-start gap-1.5 text-[11px]">
+                                    <Info className="mt-0.5 size-3.5 shrink-0" />
+                                    <span>Mode pengembangan: DM hanya sampai ke akun ber-peran di app.</span>
+                                </p>
+                            ) : null}
+
+                            {errors.reply_channel ? <p className="text-destructive text-xs">{errors.reply_channel}</p> : null}
+                        </div>
+                    )}
+
+                    {socialPlatform === 'facebook' && data.send_to_social && data.reply_channel !== 'dm' && (
+                        <div className="border-border/70 space-y-2 border-t pt-2.5 pl-7">
+                            <div className="flex items-start gap-2.5">
+                                <Checkbox
+                                    id="tag-facebook-reporter"
+                                    checked={data.tag_reporter}
+                                    disabled={!cleanFacebookReporterName}
+                                    onCheckedChange={(checked) => {
+                                        setData('tag_reporter', Boolean(checked));
+                                        setSocialConfirming(false);
+                                    }}
+                                    className="mt-0.5"
+                                />
+                                <div className="space-y-1">
+                                    <Label htmlFor="tag-facebook-reporter" className="cursor-pointer text-xs font-medium">
+                                        Tag pelapor di balasan
+                                        {cleanFacebookReporterName ? (
+                                            <span className="ml-1.5 inline-flex items-center rounded-full border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-300">
+                                                @{cleanFacebookReporterName}
+                                            </span>
+                                        ) : null}
+                                    </Label>
+                                    <p className="text-muted-foreground text-[11px]">
+                                        {cleanFacebookReporterName
+                                            ? 'Balasan komentar akan menyebut pelapor (memakai tag akun Facebook jika didukung, atau teks @Nama).'
+                                            : 'Meta tidak menyediakan data pelapor (nama/ID) untuk komentar ini.'}
+                                    </p>
+                                </div>
+                            </div>
+
+                            {data.tag_reporter && cleanFacebookReporterName && data.response_message.trim() !== '' && (
+                                <div className="bg-background rounded border px-2.5 py-1.5 text-[11px]">
+                                    <span className="text-muted-foreground font-medium">Pratinjau komentar: </span>
+                                    <span className="text-foreground whitespace-pre-wrap">
+                                        {buildFacebookTagPreview(data.response_message, reporterName, data.tag_reporter)}
+                                    </span>
+                                </div>
+                            )}
+                        </div>
+                    )}
                 </div>
             )}
 
@@ -599,11 +724,21 @@ export function IncomingReportsReplyForm({
                 <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
                     <p className="flex items-center gap-1.5 font-medium text-amber-700 dark:text-amber-400">
                         <AlertTriangle className="size-4 shrink-0" />
-                        Balasan ini akan tampil publik di {socialPlatformLabel(socialPlatform)}
+                        {supportsDmChannel && data.reply_channel === 'dm'
+                            ? `Balasan ini akan dikirim lewat DM ${socialPlatformLabel(socialPlatform)}`
+                            : supportsDmChannel && data.reply_channel === 'both'
+                              ? `Balasan ini akan dikirim ke komentar publik & DM ${socialPlatformLabel(socialPlatform)}`
+                              : `Balasan ini akan tampil publik di ${socialPlatformLabel(socialPlatform)}`}
                     </p>
-                    <p className="text-muted-foreground mt-1 text-xs">Periksa kembali isi balasan. Setelah dikirim, siapa pun dapat membacanya.</p>
+                    <p className="text-muted-foreground mt-1 text-xs">
+                        {supportsDmChannel && data.reply_channel === 'dm'
+                            ? 'Periksa kembali isi balasan sebelum dikirim ke kotak masuk pelapor.'
+                            : 'Periksa kembali isi balasan. Setelah dikirim, siapa pun dapat membacanya.'}
+                    </p>
                     <blockquote className="bg-background mt-2 max-h-32 overflow-y-auto rounded border p-2 text-xs whitespace-pre-wrap">
-                        {data.response_message}
+                        {socialPlatform === 'facebook' && data.reply_channel !== 'dm' && data.tag_reporter
+                            ? buildFacebookTagPreview(data.response_message, reporterName, true)
+                            : data.response_message}
                     </blockquote>
                 </div>
             )}

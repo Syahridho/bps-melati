@@ -11,6 +11,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\DeliverInternalResponseRequest;
 use App\Http\Requests\StoreTicketRequest;
 use App\Http\Requests\StoreTicketResponseRequest;
+use App\Jobs\SendSocialPrivateReplyJob;
 use App\Jobs\SendSocialReplyJob;
 use App\Jobs\SendTicketResponseNotification;
 use App\Models\Ticket;
@@ -21,6 +22,7 @@ use App\Services\AuditLogger;
 use App\Services\ReplyDeliveryPolicy;
 use App\Services\Social\DeliveryStatus;
 use App\Services\Social\InstagramDuplicateReplyGuard;
+use App\Services\Social\PrivateReplyEligibility;
 use App\Services\Social\ReplyTextGuard;
 use App\Support\SystemUiTextDetector;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -199,6 +201,8 @@ class TicketResponseController extends Controller
                 $sendToSocial,
                 $request->validated('reply_to_comment_id') !== null ? (int) $request->validated('reply_to_comment_id') : null,
                 (array) $request->validated('extra_tags', []),
+                $request->resolvedReplyChannel(),
+                $request->resolvedTagReporter($ticket),
             );
         }
 
@@ -320,7 +324,61 @@ class TicketResponseController extends Controller
         $delivery = $response->socialDelivery;
         abort_if($delivery === null, 404);
 
-        $currentStatus = DeliveryStatus::value($delivery);
+        $requestedChannel = (string) request()->input('channel', '');
+        $dmStatus = $delivery->dm_status instanceof SocialReplyStatus ? $delivery->dm_status->value : $delivery->dm_status;
+        $commentStatus = DeliveryStatus::value($delivery);
+
+        $isDmResend = $requestedChannel === 'dm'
+            || ($requestedChannel === '' && $dmStatus === 'failed' && $commentStatus !== 'failed');
+
+        if ($isDmResend) {
+            if ($dmStatus === 'sent' || filled($delivery->dm_message_id)) {
+                return back()->withErrors(['social_delivery' => 'DM balasan ini sudah terkirim.']);
+            }
+            if (! in_array($dmStatus, ['failed', 'stuck'], true)) {
+                return back()->withErrors(['social_delivery' => 'Pengiriman DM ini masih diproses. Tunggu sebentar sebelum mengirim ulang.']);
+            }
+            if (MeaningfulPublicReplyText::isInvalid((string) $response->message)) {
+                return back()->with('flash', [
+                    'error' => MeaningfulPublicReplyText::ERROR_MESSAGE.' Edit atau batalkan tanggapan ini sebelum mengirim ulang.',
+                ])->withErrors([
+                    'social_delivery' => MeaningfulPublicReplyText::ERROR_MESSAGE,
+                ]);
+            }
+
+            $bubble = $delivery->replyToTicket ?? $ticket;
+            $eligibility = app(PrivateReplyEligibility::class)->forTicket($ticket, $bubble);
+            if (! $eligibility['eligible']) {
+                return back()->withErrors(['social_delivery' => $eligibility['reason'] ?? 'DM tidak dapat dikirim ulang.']);
+            }
+
+            $delivery->update([
+                'dm_status' => SocialReplyStatus::Pending,
+                'dm_error_code' => null,
+                'dm_error_subcode' => null,
+                'dm_error_message' => null,
+            ]);
+
+            AuditLogger::log(
+                eventType: 'social_dm.retried',
+                category: 'ticket',
+                actor: $user,
+                ticket: $ticket,
+                meta: [
+                    'platform' => $delivery->platform,
+                    'response_id' => $response->id,
+                    'delivery_id' => $delivery->id,
+                ],
+            );
+
+            SendSocialPrivateReplyJob::dispatch($delivery->id);
+
+            return back()->with('flash', [
+                'success' => 'DM balasan sedang dikirim ulang.',
+            ]);
+        }
+
+        $currentStatus = $commentStatus;
 
         if (in_array($currentStatus, ['sent', 'skipped'], true) || $delivery->effectiveReplyId() !== null) {
             return back()->withErrors(['social_delivery' => 'Balasan media sosial ini sudah terkirim.']);
@@ -360,6 +418,9 @@ class TicketResponseController extends Controller
             'last_error_message' => null,
             'error_code' => null,
             'error_message' => null,
+            'tag_mode' => null,
+            'tag_error_code' => null,
+            'tag_error_message' => null,
             'ig_reply_id' => null,
             'stuck_notified_at' => null,
         ]);

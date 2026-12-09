@@ -32,6 +32,21 @@ class MetaTokenService
         'pages_read_user_content',
     ];
 
+    public const FACEBOOK_DM_SCOPE = 'pages_messaging';
+
+    /**
+     * @var list<string>
+     */
+    public const INSTAGRAM_DM_SCOPES = [
+        'instagram_manage_messages',
+        'instagram_business_manage_messages',
+    ];
+
+    public function isDevelopmentMode(): bool
+    {
+        return strtolower(trim((string) config('services.meta.app_mode', 'development'))) !== 'live';
+    }
+
     /**
      * Ringkasan aman untuk halaman admin. Token hanya ditampilkan 4 karakter.
      *
@@ -44,6 +59,8 @@ class MetaTokenService
         $expiresAt = $connection?->token_expires_at ?? $connection?->expires_at;
         $diagnostics = Cache::get('meta:diagnostics');
         $diagnostics = is_array($diagnostics) ? $diagnostics : [];
+
+        $dmSummary = $this->dmPermissionsSummary($this->scopes($connection));
 
         return [
             'provider' => self::PROVIDER,
@@ -64,6 +81,9 @@ class MetaTokenService
             'ig_username' => config('services.meta.ig_username'),
             'page_id' => config('services.meta.page_id'),
             'checked' => $connection?->last_checked_at !== null,
+            'app_mode' => $this->isDevelopmentMode() ? 'development' : 'live',
+            'is_development_mode' => $this->isDevelopmentMode(),
+            'dm' => $diagnostics['dm'] ?? $dmSummary,
             'app_credentials_warning' => $diagnostics['app_credentials_warning'] ?? $this->appCredentialsWarning(),
             'facebook' => $diagnostics['facebook'] ?? null,
             'instagram' => $diagnostics['instagram'] ?? null,
@@ -191,6 +211,155 @@ class MetaTokenService
             Cache::forget($this->pageTokenCacheKey($targetPageId));
         }
         Cache::forget('meta:diagnostics');
+        Cache::forget('meta:dm_scopes');
+    }
+
+    /**
+     * Cek ketersediaan izin DM (private reply) untuk Facebook atau Instagram lewat debug_token (cache singkat 5 menit).
+     *
+     * @return array{granted: bool, scope: ?string, reason: ?string}
+     */
+    public function dmPermissionFor(string $platform): array
+    {
+        $token = trim((string) config('services.meta.page_token', ''));
+        if ($token === '') {
+            return [
+                'granted' => false,
+                'scope' => null,
+                'reason' => 'Token akses Meta belum dikonfigurasi.',
+            ];
+        }
+
+        if ($platform === 'facebook' && trim((string) config('services.meta.page_id', '')) === '') {
+            return [
+                'granted' => false,
+                'scope' => null,
+                'reason' => 'Page ID Facebook belum dikonfigurasi.',
+            ];
+        }
+
+        if ($platform === 'instagram' && trim((string) config('services.meta.ig_user_id', '')) === '') {
+            return [
+                'granted' => false,
+                'scope' => null,
+                'reason' => 'Instagram Business User ID belum dikonfigurasi.',
+            ];
+        }
+
+        $scopes = $this->resolvedScopesCached($token);
+
+        if ($platform === 'facebook') {
+            $granted = in_array(self::FACEBOOK_DM_SCOPE, $scopes, true);
+
+            return [
+                'granted' => $granted,
+                'scope' => $granted ? self::FACEBOOK_DM_SCOPE : null,
+                'reason' => $granted
+                    ? null
+                    : 'Token belum memiliki izin pages_messaging untuk mengirim DM Facebook.',
+            ];
+        }
+
+        if ($platform === 'instagram') {
+            foreach (self::INSTAGRAM_DM_SCOPES as $scope) {
+                if (in_array($scope, $scopes, true)) {
+                    return [
+                        'granted' => true,
+                        'scope' => $scope,
+                        'reason' => null,
+                    ];
+                }
+            }
+
+            return [
+                'granted' => false,
+                'scope' => null,
+                'reason' => 'Token belum memiliki izin pesan Instagram (instagram_manage_messages / instagram_business_manage_messages) untuk mengirim DM.',
+            ];
+        }
+
+        return [
+            'granted' => false,
+            'scope' => null,
+            'reason' => 'Platform ini tidak mendukung pengiriman DM.',
+        ];
+    }
+
+    /**
+     * @param  list<string>  $grantedScopes
+     * @return array<string, mixed>
+     */
+    public function dmPermissionsSummary(array $grantedScopes): array
+    {
+        $fbGranted = in_array(self::FACEBOOK_DM_SCOPE, $grantedScopes, true);
+        $igMatched = null;
+        foreach (self::INSTAGRAM_DM_SCOPES as $scope) {
+            if (in_array($scope, $grantedScopes, true)) {
+                $igMatched = $scope;
+                break;
+            }
+        }
+
+        return [
+            'facebook_messaging_granted' => $fbGranted,
+            'facebook_required_scope' => self::FACEBOOK_DM_SCOPE,
+            'instagram_messaging_granted' => $igMatched !== null,
+            'instagram_granted_scope' => $igMatched,
+            'instagram_accepted_scopes' => self::INSTAGRAM_DM_SCOPES,
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function resolvedScopesCached(string $token): array
+    {
+        $cacheKey = 'meta:dm_scopes:'.md5($token);
+
+        return Cache::remember($cacheKey, now()->addMinutes(5), function () use ($token): array {
+            $version = trim((string) config('services.meta.graph_version', 'v19.0'));
+            $appId = trim((string) config('services.meta.app_id', ''));
+            $appSecret = trim((string) config('services.meta.app_secret', ''));
+
+            if ($appId !== '' && $appSecret !== '') {
+                try {
+                    $response = Http::timeout(10)->get("https://graph.facebook.com/{$version}/debug_token", [
+                        'input_token' => $token,
+                        'access_token' => $appId.'|'.$appSecret,
+                    ]);
+                    if ($response->successful()) {
+                        $scopes = $response->json('data.scopes', []);
+                        if (is_array($scopes) && $scopes !== []) {
+                            return array_values(array_map('strval', $scopes));
+                        }
+                    }
+                } catch (\Throwable) {
+                    // Lanjut ke fallback /me/permissions.
+                }
+            }
+
+            try {
+                $permResponse = Http::withToken($token)->timeout(10)->get("https://graph.facebook.com/{$version}/me/permissions");
+                if ($permResponse->successful()) {
+                    $permRows = $permResponse->json('data', []);
+                    if (is_array($permRows)) {
+                        $scopes = [];
+                        foreach ($permRows as $row) {
+                            if (is_array($row) && ($row['status'] ?? null) === 'granted' && ! empty($row['permission'])) {
+                                $scopes[] = (string) $row['permission'];
+                            }
+                        }
+                        if ($scopes !== []) {
+                            return array_values(array_unique($scopes));
+                        }
+                    }
+                }
+            } catch (\Throwable) {
+                // Abaikan dan fallback ke scopes tersimpan.
+            }
+
+            return $this->scopes($this->connection());
+        });
     }
 
     private function pageTokenCacheKey(string $pageId): string
@@ -300,6 +469,7 @@ class MetaTokenService
 
         Cache::put('meta:diagnostics', [
             'app_credentials_warning' => $appCredentialsWarning,
+            'dm' => $this->dmPermissionsSummary($grantedScopes),
             'facebook' => [
                 'ok' => $fbOk,
                 'page_id' => $pageId ?: null,

@@ -47,6 +47,7 @@ export default function ShowIncomingReportsView() {
         assignmentLogs = [],
         activeAssignmentMode = 'free',
         replyDelivery,
+        privateReply = null,
         youtubeConnected = null,
         instagramThread = null,
     } = usePage<ShowProps>().props;
@@ -425,7 +426,9 @@ export default function ShowIncomingReportsView() {
                                 viewers={live.viewers}
                                 typingNames={live.typingNames}
                                 socialPlatform={extractSocialPlatform(ticket.source_app)}
+                                reporterName={ticket.reporter_name}
                                 replyDelivery={replyDelivery}
+                                privateReply={privateReply}
                                 youtubeConnected={youtubeConnected}
                                 replyToTicketId={replyBubble?.id ?? currentBubble?.id ?? ticket.id}
                                 replyToUsername={replyBubble?.username ?? currentBubble?.username ?? null}
@@ -520,7 +523,9 @@ export default function ShowIncomingReportsView() {
                             viewers={live.viewers}
                             typingNames={live.typingNames}
                             socialPlatform={extractSocialPlatform(ticket.source_app)}
+                            reporterName={ticket.reporter_name}
                             replyDelivery={replyDelivery}
+                            privateReply={privateReply}
                             youtubeConnected={youtubeConnected}
                             replyToTicketId={replyBubble?.id ?? currentBubble?.id ?? ticket.id}
                             replyToUsername={replyBubble?.username ?? currentBubble?.username ?? null}

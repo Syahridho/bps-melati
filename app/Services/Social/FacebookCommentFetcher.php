@@ -118,8 +118,8 @@ class FacebookCommentFetcher implements SocialCommentFetcher
                     externalId: $commentId,
                     externalParentId: $postId,
                     externalPermalink: $comment['permalink_url'] ?? $postPermalink,
-                    externalAuthorHandle: isset($from['id']) ? (string) $from['id'] : null,
-                    authorName: $from['name'] ?? null,
+                    externalAuthorHandle: $this->sanitizeAuthorId($from['id'] ?? null),
+                    authorName: $this->sanitizeAuthorName($from['name'] ?? null),
                     content: $text,
                     occurredAt: $occurredAt,
                 );
@@ -252,8 +252,8 @@ class FacebookCommentFetcher implements SocialCommentFetcher
                     externalId: $commentId,
                     externalParentId: $postId,
                     externalPermalink: $comment['permalink_url'] ?? $postPermalink,
-                    externalAuthorHandle: isset($from['id']) ? (string) $from['id'] : null,
-                    authorName: $from['name'] ?? null,
+                    externalAuthorHandle: $this->sanitizeAuthorId($from['id'] ?? null),
+                    authorName: $this->sanitizeAuthorName($from['name'] ?? null),
                     content: $text,
                     occurredAt: $occurredAt,
                 );
@@ -293,6 +293,29 @@ class FacebookCommentFetcher implements SocialCommentFetcher
         }
 
         throw new SocialApiException('Facebook Graph API mengembalikan error ('.$status.').', (string) ($code ?: $status), false);
+    }
+
+    private function sanitizeAuthorId(mixed $id): ?string
+    {
+        if (! is_string($id) && ! is_int($id)) {
+            return null;
+        }
+
+        $trimmed = trim((string) $id);
+
+        return $trimmed !== '' ? $trimmed : null;
+    }
+
+    private function sanitizeAuthorName(mixed $name): ?string
+    {
+        if (! is_string($name)) {
+            return null;
+        }
+
+        $cleaned = preg_replace('/[\r\n\t\x00-\x1F\x7F]+/u', ' ', $name) ?? '';
+        $cleaned = trim(preg_replace('/\s+/u', ' ', $cleaned) ?? '');
+
+        return $cleaned !== '' ? mb_substr($cleaned, 0, 191) : null;
     }
 
     private function logGraphError(string $platform, Response $response): void

@@ -53,6 +53,7 @@ return [
         'page_token' => env('META_PAGE_TOKEN'),
         'ig_username' => env('META_IG_USERNAME'),
         'graph_version' => env('META_GRAPH_VERSION', 'v19.0'),
+        'app_mode' => env('META_APP_MODE', 'development'),
     ],
 
     'social_import' => [

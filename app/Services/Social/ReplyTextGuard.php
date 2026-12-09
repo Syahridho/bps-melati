@@ -58,6 +58,17 @@ class ReplyTextGuard
             }
         }
 
+        if ($platform === 'facebook') {
+            $maxLength = (int) config('social_reply.facebook.max_length', 8000);
+            $composedLength = $primaryTag !== null && $primaryTag !== ''
+                ? mb_strlen($this->composeFacebookPreview($body, $primaryTag))
+                : mb_strlen($text);
+
+            if ($composedLength > $maxLength) {
+                return "Balasan beserta tag pelapor melebihi batas {$maxLength} karakter Facebook.";
+            }
+        }
+
         return null;
     }
 
@@ -88,5 +99,19 @@ class ReplyTextGuard
         $prefix = implode(' ', array_map(fn (string $tag): string => '@'.ltrim($tag, '@'), $tags));
 
         return trim($prefix.' '.$body);
+    }
+
+    private function composeFacebookPreview(string $body, string $primaryTag): string
+    {
+        $tag = trim($primaryTag);
+        if ($tag === '') {
+            return $body;
+        }
+
+        if (! str_starts_with($tag, '@')) {
+            $tag = '@'.$tag;
+        }
+
+        return trim($tag.' '.$body);
     }
 }

@@ -139,7 +139,10 @@ export function IncomingReportsDetailCard({
                 <div className="flex min-w-0 items-start gap-3">
                     <div className="min-w-0">
                         <p className="text-muted-foreground text-xs">Pelapor</p>
-                        <p className="text-sm font-medium [overflow-wrap:anywhere] break-words">{ticket.reporter_name ?? 'Anonim'}</p>
+                        <p className="text-sm font-medium [overflow-wrap:anywhere] break-words">{ticket.reporter_name || 'Anonim'}</p>
+                        {ticket.source_app === 'social_facebook' && !ticket.reporter_name && (
+                            <p className="text-muted-foreground mt-0.5 text-[11px]">Meta tidak menyediakan data pelapor</p>
+                        )}
                     </div>
                 </div>
                 {ticket.reporter_email && (

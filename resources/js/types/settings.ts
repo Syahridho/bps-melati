@@ -369,6 +369,15 @@ export interface MetaConnectionSummary {
     ig_username: string | null;
     page_id?: string | null;
     checked: boolean;
+    app_mode?: 'development' | 'live' | string;
+    is_development_mode?: boolean;
+    dm?: {
+        facebook_messaging_granted: boolean;
+        facebook_required_scope: string;
+        instagram_messaging_granted: boolean;
+        instagram_granted_scope: string | null;
+        instagram_accepted_scopes: string[];
+    } | null;
     app_credentials_warning?: string | null;
     facebook?: {
         ok: boolean;

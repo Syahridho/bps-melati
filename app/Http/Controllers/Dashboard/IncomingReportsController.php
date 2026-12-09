@@ -14,6 +14,7 @@ use App\Services\ReplyDeliveryPolicy;
 use App\Services\Social\DeliveryStatus;
 use App\Services\Social\InstagramThreadService;
 use App\Services\Social\InstagramThreadSyncService;
+use App\Services\Social\PrivateReplyEligibility;
 use App\Services\Social\YouTubeOAuthService;
 use App\Services\TicketCacheInvalidator;
 use App\Support\ChannelFilter;
@@ -273,6 +274,7 @@ class IncomingReportsController extends Controller
             'replyDisabledReason' => $replyDelivery['reason'] ?? null,
             'reply_disabled_reason' => $replyDelivery['reason'] ?? null,
             'replyDelivery' => $replyDelivery,
+            'privateReply' => app(PrivateReplyEligibility::class)->forTicket($ticket),
             'youtubeConnected' => $ticket->socialPlatform() === 'youtube' ? app(YouTubeOAuthService::class)->isConnected() : null,
             'instagramThread' => $instagramThread,
             'ticket' => $this->ticketPayload($ticket),

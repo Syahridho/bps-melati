@@ -13,7 +13,12 @@ class SocialReplyDelivery extends Model
         'reply_to_ticket_id',
         'tag_username',
         'extra_tags',
+        'tag_requested',
+        'tag_mode',
+        'tag_error_code',
+        'tag_error_message',
         'platform',
+        'reply_channel',
         'idempotency_key',
         'status',
         'target_external_id',
@@ -28,18 +33,34 @@ class SocialReplyDelivery extends Model
         'last_attempt_at',
         'stuck_notified_at',
         'sent_at',
+        'dm_status',
+        'dm_message_id',
+        'dm_recipient_id',
+        'dm_conversation_id',
+        'dm_window_expires_at',
+        'dm_error_code',
+        'dm_error_subcode',
+        'dm_error_message',
+        'dm_attempts',
+        'dm_sent_at',
     ];
 
     protected function casts(): array
     {
         return [
             'status' => SocialReplyStatus::class,
+            'dm_status' => SocialReplyStatus::class,
             'extra_tags' => 'array',
+            'tag_requested' => 'boolean',
             'attempts' => 'integer',
+            'dm_attempts' => 'integer',
+            'dm_error_subcode' => 'integer',
             'queued_at' => 'datetime',
             'last_attempt_at' => 'datetime',
             'stuck_notified_at' => 'datetime',
             'sent_at' => 'datetime',
+            'dm_window_expires_at' => 'datetime',
+            'dm_sent_at' => 'datetime',
         ];
     }
 

@@ -70,7 +70,9 @@ export function TicketResponseItem({
     const isInternal = response.is_internal === true;
     const showEmailWarning = !isInternal && (response.email_status === 'failed' || response.email_status === 'bounced');
     const socialDelivery = !isReporter && !isInternal ? response.social_delivery : null;
-    const showSocialWarning = socialDelivery?.status === 'failed' || socialDelivery?.status === 'stuck';
+    const showCommentWarning = socialDelivery?.status === 'failed' || socialDelivery?.status === 'stuck';
+    const showDmWarning = socialDelivery?.dm_status === 'failed';
+    const showSocialWarning = showCommentWarning || showDmWarning;
     const deliveredResponse = isInternal ? (response.delivered_response ?? null) : null;
     const deliveredNeedsResend = deliveredResponse?.status === 'failed' || deliveredResponse?.status === 'stuck';
     const [resendingSocial, setResendingSocial] = useState(false);
@@ -150,7 +152,7 @@ export function TicketResponseItem({
         }
     };
 
-    const doResendSocial = (url: string) => {
+    const doResendSocial = (url: string, payload: { channel?: 'comment' | 'dm' | 'both' } = {}) => {
         if (resendingSocial) {
             return;
         }
@@ -158,7 +160,7 @@ export function TicketResponseItem({
         setResendingSocial(true);
         router.post(
             url,
-            {},
+            payload,
             {
                 preserveScroll: true,
                 onSuccess: () => {
@@ -409,8 +411,21 @@ export function TicketResponseItem({
                         ) : null}
                         {socialDelivery && (
                             <>
-                                <span className="hidden sm:inline">•</span>
-                                <SocialDeliveryBadge delivery={socialDelivery} />
+                                {socialDelivery.reply_channel !== 'dm' && (
+                                    <>
+                                        <span className="hidden sm:inline">•</span>
+                                        <SocialDeliveryBadge delivery={socialDelivery} />
+                                        {socialDelivery.platform === 'facebook' && socialDelivery.tag_mode && (
+                                            <SocialFacebookTagBadge delivery={socialDelivery} />
+                                        )}
+                                    </>
+                                )}
+                                {socialDelivery.dm_status && (socialDelivery.reply_channel === 'dm' || socialDelivery.reply_channel === 'both') && (
+                                    <>
+                                        <span className="hidden sm:inline">•</span>
+                                        <SocialDmDeliveryBadge delivery={socialDelivery} />
+                                    </>
+                                )}
                                 {socialDelivery.status === 'sent' && socialDelivery.external_url ? (
                                     <a
                                         href={socialDelivery.external_url}
@@ -442,7 +457,7 @@ export function TicketResponseItem({
                 )}
 
                 {/* Peringatan Pengiriman Media Sosial Macet/Gagal */}
-                {showSocialWarning && socialDelivery && (
+                {showCommentWarning && socialDelivery && (
                     <div className="mt-1 w-full space-y-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2">
                         <div className="flex items-start gap-2 text-xs text-red-700 dark:text-red-400">
                             <XCircle className="mt-0.5 size-3.5 shrink-0" />
@@ -465,7 +480,7 @@ export function TicketResponseItem({
                                         variant="outline"
                                         disabled={resendingSocial}
                                         className="bg-background h-8 gap-1.5 text-xs"
-                                        onClick={() => doResendSocial(resendSocialUrl)}
+                                        onClick={() => doResendSocial(resendSocialUrl, { channel: 'comment' })}
                                     >
                                         <RefreshCw className={cn('size-3', resendingSocial && 'animate-spin')} />
                                         {resendingSocial ? 'Mengirim...' : 'Ya, kirim ulang'}
@@ -494,6 +509,35 @@ export function TicketResponseItem({
                                     Kirim ulang
                                 </Button>
                             ))}
+                    </div>
+                )}
+
+                {showDmWarning && socialDelivery && (
+                    <div className="mt-1 w-full space-y-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2">
+                        <div className="flex items-start gap-2 text-xs text-red-700 dark:text-red-400">
+                            <XCircle className="mt-0.5 size-3.5 shrink-0" />
+                            <div className="space-y-0.5">
+                                <p>
+                                    Gagal mengirim DM {socialPlatformLabel(socialDelivery.platform)}:{' '}
+                                    {socialDelivery.dm_error_message || 'Terjadi kesalahan saat mengirim DM.'}
+                                </p>
+                                <p className="text-muted-foreground text-[11px]">Balas di komentar jika DM tidak dapat dikirim.</p>
+                            </div>
+                        </div>
+
+                        {resendSocialUrl && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={resendingSocial}
+                                className="bg-background h-8 gap-1.5 text-xs"
+                                onClick={() => doResendSocial(resendSocialUrl, { channel: 'dm' })}
+                            >
+                                <RefreshCw className={cn('size-3', resendingSocial && 'animate-spin')} />
+                                {resendingSocial ? 'Mengirim...' : 'Kirim ulang DM'}
+                            </Button>
+                        )}
                     </div>
                 )}
             </div>
@@ -679,6 +723,94 @@ function SocialDeliveryBadge({ delivery }: { delivery: NonNullable<TicketRespons
                 <Clock className="size-3" />
             )}
             {delivery.status === 'sending' ? 'Mengirim' : 'Menunggu'} ({label})
+        </Badge>
+    );
+}
+
+function SocialFacebookTagBadge({ delivery }: { delivery: NonNullable<TicketResponseEntry['social_delivery']> }) {
+    if (delivery.tag_mode === 'real') {
+        return (
+            <Badge
+                variant="outline"
+                className="h-5 border-blue-500/30 bg-blue-500/10 px-1.5 py-0 text-[10px] font-medium text-blue-700 dark:text-blue-300"
+            >
+                Tag aktif
+            </Badge>
+        );
+    }
+
+    if (delivery.tag_mode === 'text_only') {
+        return (
+            <Badge
+                variant="outline"
+                title={delivery.tag_error_message ?? 'Tag akun Facebook tidak tersedia atau ditolak Meta; dikirim sebagai teks @Nama.'}
+                className="h-5 border-amber-500/30 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-800 dark:text-amber-300"
+            >
+                Hanya teks @Nama (bukan notifikasi)
+            </Badge>
+        );
+    }
+
+    if (delivery.tag_mode === 'none' && delivery.tag_requested) {
+        return (
+            <Badge
+                variant="outline"
+                title={delivery.tag_error_message ?? 'Dikirim tanpa tag pelapor.'}
+                className="text-muted-foreground h-5 px-1.5 py-0 text-[10px] font-medium"
+            >
+                Tanpa tag
+            </Badge>
+        );
+    }
+
+    return null;
+}
+
+function SocialDmDeliveryBadge({ delivery }: { delivery: NonNullable<TicketResponseEntry['social_delivery']> }) {
+    const label = socialPlatformLabel(delivery.platform);
+    const platform = (
+        delivery.platform === 'instagram' || delivery.platform === 'facebook' || delivery.platform === 'youtube' ? delivery.platform : 'instagram'
+    ) as SocialPlatform;
+
+    if (delivery.dm_status === 'sent') {
+        return (
+            <Badge
+                variant="outline"
+                title={delivery.dm_message_id ? `Message ID: ${delivery.dm_message_id}` : undefined}
+                className="h-5 gap-1 border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
+            >
+                <SocialPlatformIcon platform={platform} className="size-3" />
+                <CheckCircle2 className="size-3" />
+                DM terkirim ({label})
+            </Badge>
+        );
+    }
+
+    if (delivery.dm_status === 'failed') {
+        return (
+            <Badge
+                variant="outline"
+                className="h-5 gap-1 border-red-500/30 bg-red-500/10 px-1.5 py-0 text-[10px] font-medium text-red-700 dark:text-red-400"
+            >
+                <SocialPlatformIcon platform={platform} className="size-3" />
+                <XCircle className="size-3" />
+                DM gagal ({label})
+            </Badge>
+        );
+    }
+
+    return (
+        <Badge
+            variant="outline"
+            className="h-5 gap-1 border-amber-500/30 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-700 dark:text-amber-400"
+        >
+            <SocialPlatformIcon platform={platform} className="size-3" />
+            {delivery.dm_status === 'pending' || delivery.dm_status === 'sending' ? (
+                <LoaderCircle className="size-3 animate-spin" />
+            ) : (
+                <Clock className="size-3" />
+            )}
+            {delivery.dm_status === 'sending' ? 'Mengirim DM' : 'Menunggu DM'} ({label})
         </Badge>
     );
 }

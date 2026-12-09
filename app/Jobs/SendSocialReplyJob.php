@@ -12,6 +12,7 @@ use App\Services\Social\ComposeReplyText;
 use App\Services\Social\InstagramReplyTargetResolver;
 use App\Services\Social\MetaTokenService;
 use App\Services\Social\QueueHealthService;
+use App\Services\Social\Reply\ReplyResult;
 use App\Services\Social\Reply\SocialCommentReplierResolver;
 use App\Services\Social\ReplyTextGuard;
 use App\Support\SafeBroadcast;
@@ -152,35 +153,55 @@ class SendSocialReplyJob implements ShouldBeUnique, ShouldQueue
             }
 
             $extraTags = is_array($delivery->extra_tags) ? $delivery->extra_tags : [];
-            $composed = app(ComposeReplyText::class)->compose(
-                (string) $response->message,
-                $delivery->tag_username ?: $target['tag_username'],
-                $extraTags,
-            );
+            $tagMode = null;
+            $tagErrorCode = null;
+            $tagErrorMessage = null;
 
-            $guardError = app(ReplyTextGuard::class)->error(
-                (string) $response->message,
-                $delivery->platform,
-                true,
-                $delivery->tag_username ?: $target['tag_username'],
-                $extraTags,
-            );
+            if ($delivery->platform === 'facebook') {
+                [$result, $tagMode, $tagErrorCode, $tagErrorMessage, $guardError] = $this->sendFacebookReplyWithTagStrategy(
+                    $resolver,
+                    $delivery,
+                    $ticket,
+                    (string) $response->message,
+                    (string) ($target['target_id'] ?? $delivery->target_external_id),
+                );
 
-            if ($guardError !== null) {
-                $this->failPermanently($delivery, $ticket, 'invalid_text', $guardError);
+                if ($guardError !== null) {
+                    $this->failPermanently($delivery, $ticket, 'invalid_text', $guardError);
 
-                return;
+                    return;
+                }
+            } else {
+                $composed = app(ComposeReplyText::class)->compose(
+                    (string) $response->message,
+                    $delivery->tag_username ?: $target['tag_username'],
+                    $extraTags,
+                );
+
+                $guardError = app(ReplyTextGuard::class)->error(
+                    (string) $response->message,
+                    $delivery->platform,
+                    true,
+                    $delivery->tag_username ?: $target['tag_username'],
+                    $extraTags,
+                );
+
+                if ($guardError !== null) {
+                    $this->failPermanently($delivery, $ticket, 'invalid_text', $guardError);
+
+                    return;
+                }
+
+                $delivery->update([
+                    'target_external_id' => (string) ($target['target_id'] ?? $delivery->target_external_id),
+                    'tag_username' => $delivery->tag_username ?: $target['tag_username'],
+                ]);
+
+                $result = $resolver->resolve($delivery->platform)->reply(
+                    (string) ($target['target_id'] ?? $delivery->target_external_id),
+                    $composed,
+                );
             }
-
-            $delivery->update([
-                'target_external_id' => (string) ($target['target_id'] ?? $delivery->target_external_id),
-                'tag_username' => $delivery->tag_username ?: $target['tag_username'],
-            ]);
-
-            $result = $resolver->resolve($delivery->platform)->reply(
-                (string) ($target['target_id'] ?? $delivery->target_external_id),
-                $composed,
-            );
 
             if ($result->success) {
                 $replyId = (string) $result->platformReplyId;
@@ -188,6 +209,9 @@ class SendSocialReplyJob implements ShouldBeUnique, ShouldQueue
                     'status' => SocialReplyStatus::Sent,
                     'platform_reply_id' => $replyId,
                     'ig_reply_id' => $delivery->platform === 'instagram' ? $replyId : null,
+                    'tag_mode' => $delivery->platform === 'facebook' ? $tagMode : null,
+                    'tag_error_code' => $delivery->platform === 'facebook' ? $tagErrorCode : null,
+                    'tag_error_message' => $delivery->platform === 'facebook' ? $tagErrorMessage : null,
                     'last_error_code' => null,
                     'last_error_message' => null,
                     'error_code' => null,
@@ -342,6 +366,118 @@ class SendSocialReplyJob implements ShouldBeUnique, ShouldQueue
         );
 
         $this->broadcast($delivery->fresh(), $ticket);
+    }
+
+    /**
+     * Strategi tag bertingkat untuk komentar Facebook:
+     * 1. real (@[id]) bila ID pengguna tersedia dan diterima Graph API
+     * 2. text_only (@Nama) bila tag asli ditolak atau ID tidak tersedia
+     * 3. none (tanpa tag) bila keduanya tidak tersedia / tag tidak diminta
+     *
+     * @return array{0: ReplyResult, 1: string, 2: string|null, 3: string|null, 4: string|null}
+     */
+    private function sendFacebookReplyWithTagStrategy(
+        SocialCommentReplierResolver $resolver,
+        SocialReplyDelivery $delivery,
+        Ticket $ticket,
+        string $rawMessage,
+        string $targetId,
+    ): array {
+        $guard = app(ReplyTextGuard::class);
+        $composer = app(ComposeReplyText::class);
+        $replier = $resolver->resolve('facebook');
+
+        $delivery->update([
+            'target_external_id' => $targetId,
+        ]);
+
+        if (! $delivery->tag_requested) {
+            $guardError = $guard->error($rawMessage, 'facebook', true);
+            if ($guardError !== null) {
+                return [ReplyResult::fail($guardError, 'invalid_text', false), 'none', null, null, $guardError];
+            }
+
+            return [$replier->reply($targetId, trim($rawMessage)), 'none', null, null, null];
+        }
+
+        $authorId = $composer->sanitizeFacebookUserId($ticket->external_author_handle);
+        if ($authorId !== null && $authorId === trim((string) config('services.meta.page_id', ''))) {
+            $authorId = null;
+        }
+        $authorName = $composer->sanitizeFacebookName($ticket->reporter_name);
+
+        if ($authorId !== null) {
+            $realTagPrefix = '@['.$authorId.']';
+            $guardError = $guard->error($rawMessage, 'facebook', true, $realTagPrefix);
+            if ($guardError !== null) {
+                return [ReplyResult::fail($guardError, 'invalid_text', false), 'none', 'invalid_text', $guardError, $guardError];
+            }
+
+            $realMessage = $composer->composeFacebookRealTag($rawMessage, $authorId, $authorName);
+            $realResult = $replier->reply($targetId, $realMessage);
+            if ($realResult->success) {
+                return [$realResult, 'real', null, null, null];
+            }
+
+            $canFallback = ! $realResult->retryable
+                && ! in_array((string) $realResult->errorCode, [
+                    '190',
+                    'missing_token',
+                    'missing_page_token',
+                    'missing_external_id',
+                    'empty_reply_id',
+                    '803',
+                ], true);
+
+            if (! $canFallback) {
+                return [$realResult, 'none', $realResult->errorCode, $realResult->errorMessage, null];
+            }
+
+            $fallbackCode = $realResult->errorCode;
+            $fallbackReason = Str::limit((string) ($realResult->errorMessage ?: 'Tag akun ditolak oleh Graph API; dikirim sebagai teks biasa.'), 500);
+
+            if ($authorName !== null) {
+                $textMessage = $composer->composeFacebookTextTag($rawMessage, $authorName);
+                $textGuardError = $guard->error($rawMessage, 'facebook', true, '@'.$authorName);
+                if ($textGuardError !== null) {
+                    return [ReplyResult::fail($textGuardError, 'invalid_text', false), 'none', $fallbackCode, $textGuardError, $textGuardError];
+                }
+
+                return [$replier->reply($targetId, $textMessage), 'text_only', $fallbackCode, $fallbackReason, null];
+            }
+
+            return [$replier->reply($targetId, trim($rawMessage)), 'none', $fallbackCode, $fallbackReason, null];
+        }
+
+        if ($authorName !== null) {
+            $textGuardError = $guard->error($rawMessage, 'facebook', true, '@'.$authorName);
+            if ($textGuardError !== null) {
+                return [ReplyResult::fail($textGuardError, 'invalid_text', false), 'none', 'invalid_text', $textGuardError, $textGuardError];
+            }
+
+            $textMessage = $composer->composeFacebookTextTag($rawMessage, $authorName);
+
+            return [
+                $replier->reply($targetId, $textMessage),
+                'text_only',
+                'missing_author_id',
+                'ID pengguna Facebook pelapor tidak tersedia; dikirim sebagai teks biasa.',
+                null,
+            ];
+        }
+
+        $plainGuardError = $guard->error($rawMessage, 'facebook', true);
+        if ($plainGuardError !== null) {
+            return [ReplyResult::fail($plainGuardError, 'invalid_text', false), 'none', 'invalid_text', $plainGuardError, $plainGuardError];
+        }
+
+        return [
+            $replier->reply($targetId, trim($rawMessage)),
+            'none',
+            'missing_author_data',
+            'ID dan nama pelapor tidak tersedia; dikirim tanpa tag.',
+            null,
+        ];
     }
 
     private function broadcast(SocialReplyDelivery $delivery, Ticket $ticket): void

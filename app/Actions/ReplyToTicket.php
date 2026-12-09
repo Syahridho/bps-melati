@@ -10,6 +10,7 @@ use App\Events\TicketResponseCreated;
 use App\Events\TicketUpdated;
 use App\Exceptions\TicketAlreadyCompletedException;
 use App\Exceptions\TicketAlreadyRespondedException;
+use App\Jobs\SendSocialPrivateReplyJob;
 use App\Jobs\SendSocialReplyJob;
 use App\Jobs\SendTicketResponseNotification;
 use App\Models\SocialReplyDelivery;
@@ -200,11 +201,14 @@ class ReplyToTicket
         bool $sendToSocial = true,
         ?int $replyToTicketId = null,
         array $extraTags = [],
+        string $replyChannel = 'comment',
+        bool $tagReporter = false,
     ): void {
         $ticket = $ticket->fresh(['channel']) ?? $ticket;
         $response->loadMissing(['user', 'attachments']);
 
         $isInternal = (bool) $response->is_internal;
+        $replyChannel = in_array($replyChannel, ['comment', 'dm', 'both'], true) ? $replyChannel : 'comment';
 
         AuditLogger::log(
             eventType: 'ticket.replied',
@@ -258,26 +262,39 @@ class ReplyToTicket
             $username = $socialPlatform === 'instagram' ? $bubble->instagramUsername() : null;
             $tagUsername = $username !== null && ! $resolver->isOwnAccount($username) ? $username : null;
 
+            $sendComment = in_array($replyChannel, ['comment', 'both'], true);
+            $sendDm = in_array($replyChannel, ['dm', 'both'], true) && in_array($socialPlatform, ['facebook', 'instagram'], true);
+            $effectiveChannel = $sendDm ? ($sendComment ? 'both' : 'dm') : 'comment';
+
             $delivery = SocialReplyDelivery::firstOrCreate(
                 [
                     'ticket_response_id' => $response->id,
                     'platform' => $socialPlatform,
                 ],
                 [
-                    'status' => SocialReplyStatus::Pending,
+                    'reply_channel' => $effectiveChannel,
+                    'status' => $sendComment ? SocialReplyStatus::Pending : SocialReplyStatus::Skipped,
+                    'dm_status' => $sendDm ? SocialReplyStatus::Pending : null,
                     'idempotency_key' => 'social:'.$response->id.':'.$socialPlatform,
                     'reply_to_ticket_id' => $socialPlatform === 'instagram' ? $bubble->id : null,
                     'tag_username' => $tagUsername,
                     'extra_tags' => $extraTags !== [] ? $extraTags : null,
+                    'tag_requested' => $socialPlatform === 'facebook' && $sendComment ? $tagReporter : false,
                     'target_external_id' => (string) ($socialPlatform === 'instagram'
                         ? ($bubble->instagramTargetCommentId() ?? $ticket->external_id)
                         : $ticket->external_id),
                     'attempts' => 0,
+                    'dm_attempts' => 0,
                     'queued_at' => now(),
                 ],
             );
 
-            SendSocialReplyJob::dispatch($delivery->id)->afterCommit();
+            if ($sendComment) {
+                SendSocialReplyJob::dispatch($delivery->id)->afterCommit();
+            }
+            if ($sendDm) {
+                SendSocialPrivateReplyJob::dispatch($delivery->id)->afterCommit();
+            }
         }
 
         // Broadcast ke kanal publik ticket (halaman /check pelapor) dan kanal staff.

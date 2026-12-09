@@ -73,6 +73,7 @@ export interface TicketResponseItem {
         id: number;
         platform: 'instagram' | 'facebook' | 'youtube' | string;
         status: 'pending' | 'sending' | 'sent' | 'failed' | 'skipped' | 'stuck' | string;
+        reply_channel?: 'comment' | 'dm' | 'both' | string | null;
         platform_reply_id?: string | null;
         last_error_code?: string | null;
         last_error_message?: string | null;
@@ -80,6 +81,16 @@ export interface TicketResponseItem {
         queued_at?: string | null;
         last_attempt_at?: string | null;
         attempts?: number;
+        tag_requested?: boolean;
+        tag_mode?: 'real' | 'text_only' | 'none' | string | null;
+        tag_error_code?: string | null;
+        tag_error_message?: string | null;
+        dm_status?: 'pending' | 'sending' | 'sent' | 'failed' | 'skipped' | null;
+        dm_message_id?: string | null;
+        dm_error_code?: string | null;
+        dm_error_subcode?: string | null;
+        dm_error_message?: string | null;
+        dm_sent_at?: string | null;
     } | null;
     attachments: Attachment[];
     has_profanity?: boolean;
@@ -356,6 +367,20 @@ export interface InstagramThread {
     } | null;
 }
 
+export interface PrivateReplyEligibilityInfo {
+    supported: boolean;
+    eligible: boolean;
+    expired: boolean;
+    already_sent: boolean;
+    permission_ok: boolean;
+    is_development_mode: boolean;
+    remaining_days: number | null;
+    remaining_label: string | null;
+    expires_at: string | null;
+    reason: string | null;
+    target_external_id: string | null;
+}
+
 export interface ShowProps extends SharedData {
     ticket: TicketDetail;
     can?: {
@@ -375,6 +400,7 @@ export interface ShowProps extends SharedData {
     claimed_by?: string | null;
     claim_block_reason?: string | null;
     replyDelivery?: ReplyDeliveryInfo;
+    privateReply?: PrivateReplyEligibilityInfo;
     youtubeConnected?: boolean | null;
     instagramThread?: InstagramThread | null;
     from?: 'input-data' | 'incoming-reports' | 'my-reports';

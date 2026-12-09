@@ -17,6 +17,10 @@ return [
         'max_extra_tags' => (int) env('SOCIAL_REPLY_IG_MAX_EXTRA_TAGS', 3),
     ],
 
+    'facebook' => [
+        'max_length' => (int) env('SOCIAL_REPLY_FB_MAX_LENGTH', 8000),
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Pola teks yang tidak boleh tampil publik
