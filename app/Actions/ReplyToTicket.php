@@ -18,6 +18,7 @@ use App\Models\TicketResponse;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\ReplyDeliveryPolicy;
+use App\Services\Social\InstagramReplyTargetResolver;
 use App\Support\SafeBroadcast;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
@@ -63,13 +64,16 @@ class ReplyToTicket
         $type = (string) $payload['type'];
         $message = (string) $payload['message'];
         $sourceResponseId = isset($payload['source_response_id']) ? (int) $payload['source_response_id'] : null;
+        $replyToId = isset($payload['reply_to_id']) && $payload['reply_to_id'] !== '' ? (int) $payload['reply_to_id'] : null;
+        $replyToTicketId = isset($payload['reply_to_ticket_id']) && $payload['reply_to_ticket_id'] !== '' ? (int) $payload['reply_to_ticket_id'] : null;
+        $forceInternal = (bool) ($payload['force_internal'] ?? false);
         $idempotencyKey = $this->normalizeKey($payload['idempotency_key'] ?? null);
         $expectedVersion = isset($payload['expected_version']) && $payload['expected_version'] !== ''
             ? (int) $payload['expected_version']
             : null;
 
         // Layer 1: lock Redis agar request kembar tidak berlomba masuk ke row lock.
-        return Cache::lock("ticket:{$ticket->id}:reply", 10)->block(5, function () use ($ticket, $actor, $type, $message, $sourceResponseId, $idempotencyKey, $expectedVersion, $attachments): ReplyResult {
+        return Cache::lock("ticket:{$ticket->id}:reply", 10)->block(5, function () use ($ticket, $actor, $type, $message, $sourceResponseId, $replyToId, $replyToTicketId, $forceInternal, $idempotencyKey, $expectedVersion, $attachments): ReplyResult {
             // Replay idempoten: key yang sama sudah pernah berhasil disimpan.
             $replayed = $this->findByKey($ticket->id, $idempotencyKey);
 
@@ -83,7 +87,7 @@ class ReplyToTicket
             }
 
             try {
-                return DB::transaction(function () use ($ticket, $actor, $type, $message, $sourceResponseId, $idempotencyKey, $expectedVersion, $attachments): ReplyResult {
+                return DB::transaction(function () use ($ticket, $actor, $type, $message, $sourceResponseId, $replyToId, $replyToTicketId, $forceInternal, $idempotencyKey, $expectedVersion, $attachments): ReplyResult {
                     // Kunci baris tiket: semua penulis lain untuk tiket ini ikut antre.
                     $locked = Ticket::whereKey($ticket->id)->lockForUpdate()->firstOrFail();
 
@@ -113,7 +117,7 @@ class ReplyToTicket
 
                     // Hanya balasan yang boleh dikirim ke pelapor yang punya
                     // antrean email/sosial; sisanya murni catatan internal.
-                    $isInternal = $delivery === ReplyDeliveryPolicy::INTERNAL;
+                    $isInternal = $delivery === ReplyDeliveryPolicy::INTERNAL || $forceInternal;
 
                     // "Respon awal hanya sekali" — dicek di dalam lock agar pesan 409-nya informatif.
                     if ($type === 'respon_awal') {
@@ -127,6 +131,8 @@ class ReplyToTicket
                     $response = TicketResponse::create([
                         'ticket_id' => $locked->id,
                         'source_response_id' => $sourceResponseId,
+                        'reply_to_id' => $replyToId,
+                        'reply_to_ticket_id' => $replyToTicketId,
                         'user_id' => $actor->id,
                         'type' => $type,
                         'is_internal' => $isInternal,
@@ -184,8 +190,17 @@ class ReplyToTicket
     /**
      * Efek samping yang harus berjalan setelah transaksi benar-benar commit.
      */
-    public function afterCommit(Ticket $ticket, TicketResponse $response, User $actor, bool $sendToSocial = true): void
-    {
+    /**
+     * @param  list<string>  $extraTags
+     */
+    public function afterCommit(
+        Ticket $ticket,
+        TicketResponse $response,
+        User $actor,
+        bool $sendToSocial = true,
+        ?int $replyToTicketId = null,
+        array $extraTags = [],
+    ): void {
         $ticket = $ticket->fresh(['channel']) ?? $ticket;
         $response->loadMissing(['user', 'attachments']);
 
@@ -224,6 +239,25 @@ class ReplyToTicket
         // Kirim balasan ke media sosial asal tiket bila opsi aktif dan tiket berasal dari sosmed.
         $socialPlatform = $ticket->socialPlatform();
         if (! $isInternal && $sendToSocial && $socialPlatform !== null && filled($ticket->external_id) && config('services.social_import.reply.enabled', true)) {
+            // Bubble yang dibalas ditentukan server dari tiket, bukan dari username
+            // atau ID tujuan yang dikirim klien. Harus berada di thread yang sama.
+            $bubble = $ticket;
+            if ($socialPlatform === 'instagram' && $replyToTicketId !== null && $replyToTicketId !== $ticket->id) {
+                $candidate = Ticket::find($replyToTicketId);
+                if ($candidate !== null
+                    && $candidate->socialPlatform() === 'instagram'
+                    && (string) $candidate->external_parent_id === (string) $ticket->external_parent_id) {
+                    $bubble = $candidate;
+                }
+            }
+
+            $resolver = app(InstagramReplyTargetResolver::class);
+            $extraTags = $socialPlatform === 'instagram'
+                ? $resolver->normalizeExtraTags($bubble, $extraTags)
+                : [];
+            $username = $socialPlatform === 'instagram' ? $bubble->instagramUsername() : null;
+            $tagUsername = $username !== null && ! $resolver->isOwnAccount($username) ? $username : null;
+
             $delivery = SocialReplyDelivery::firstOrCreate(
                 [
                     'ticket_response_id' => $response->id,
@@ -231,7 +265,13 @@ class ReplyToTicket
                 ],
                 [
                     'status' => SocialReplyStatus::Pending,
-                    'target_external_id' => (string) $ticket->external_id,
+                    'idempotency_key' => 'social:'.$response->id.':'.$socialPlatform,
+                    'reply_to_ticket_id' => $socialPlatform === 'instagram' ? $bubble->id : null,
+                    'tag_username' => $tagUsername,
+                    'extra_tags' => $extraTags !== [] ? $extraTags : null,
+                    'target_external_id' => (string) ($socialPlatform === 'instagram'
+                        ? ($bubble->instagramTargetCommentId() ?? $ticket->external_id)
+                        : $ticket->external_id),
                     'attempts' => 0,
                     'queued_at' => now(),
                 ],

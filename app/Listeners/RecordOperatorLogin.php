@@ -3,6 +3,7 @@
 namespace App\Listeners;
 
 use App\Models\DutySchedule;
+use App\Models\DutyScheduleOverride;
 use App\Models\OperatorLoginLog;
 use App\Models\User;
 use App\Services\DutyScheduleService;
@@ -35,12 +36,19 @@ class RecordOperatorLogin
         $now = now()->timezone($timezone);
         $date = $now->toDateString();
 
-        $schedule = DutySchedule::query()
+        $override = DutyScheduleOverride::query()
             ->whereDate('date', $date)
-            ->where('user_id', $user->id)
             ->first();
 
-        $isOnDuty = $schedule !== null;
+        if ($override !== null) {
+            $isOnDuty = (int) $override->replacement_user_id === (int) $user->id;
+        } else {
+            $schedule = DutySchedule::query()
+                ->whereDate('date', $date)
+                ->where('user_id', $user->id)
+                ->first();
+            $isOnDuty = $schedule !== null;
+        }
         $lateMinutes = null;
 
         if ($isOnDuty) {

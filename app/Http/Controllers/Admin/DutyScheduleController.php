@@ -11,19 +11,26 @@ use App\Http\Controllers\Concerns\RendersRolePage;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\ApproveLeaveRequestRequest;
 use App\Http\Requests\AssignDutyScheduleRequest;
+use App\Http\Requests\ConfirmHolidayImportRequest;
+use App\Http\Requests\EmergencyOverrideDutyScheduleRequest;
+use App\Http\Requests\ImportHolidaysFileRequest;
 use App\Http\Requests\RejectLeaveRequestRequest;
 use App\Http\Requests\StoreHolidayRequest;
 use App\Http\Requests\UpdateHolidayRequest;
+use App\Models\DutySchedule;
 use App\Models\Holiday;
 use App\Models\LeaveRequest;
 use App\Models\OperatorLoginLog;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\DutyScheduleService;
+use App\Services\HolidayExcelService;
 use App\Services\LeaveRequestService;
 use App\Support\DutyCache;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Carbon;
 use Inertia\Response;
 
@@ -126,7 +133,16 @@ class DutyScheduleController extends Controller
     public function assign(AssignDutyScheduleRequest $request): RedirectResponse
     {
         $validated = $request->validated();
-        $date = Carbon::parse($validated['date']);
+        $date = Carbon::parse($validated['date'], $this->dutySchedules->timezone())->startOfDay();
+
+        // Anti manipulasi payload: jika schedule_id dikirim, gunakan tanggal asli di database.
+        if (! empty($validated['schedule_id'])) {
+            $existing = DutySchedule::query()->find((int) $validated['schedule_id']);
+            if ($existing !== null) {
+                $date = $existing->date->copy()->timezone($this->dutySchedules->timezone())->startOfDay();
+            }
+        }
+
         $operator = User::query()->findOrFail($validated['user_id']);
 
         $result = $this->dutySchedules->assign(
@@ -150,12 +166,52 @@ class DutyScheduleController extends Controller
     {
         abort_unless(preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) === 1, 404);
 
-        $removed = $this->dutySchedules->remove(Carbon::parse($date), $request->user());
+        $scheduleId = $request->filled('schedule_id') ? $request->integer('schedule_id') : null;
+        $removed = $this->dutySchedules->remove(
+            Carbon::parse($date, $this->dutySchedules->timezone())->startOfDay(),
+            $request->user(),
+            $scheduleId,
+        );
 
         return redirect()->back()->with('flash', [
             $removed ? 'success' : 'error' => $removed
                 ? 'Jadwal berhasil dihapus.'
                 : 'Tidak ada jadwal pada tanggal tersebut.',
+        ]);
+    }
+
+    public function copyWeek(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'week' => ['required', 'date_format:Y-m-d'],
+        ]);
+
+        $targetMonday = Carbon::parse($validated['week'], $this->dutySchedules->timezone())->startOfDay();
+        $summary = $this->dutySchedules->copyFromPreviousWeek($targetMonday, $request->user());
+
+        $message = "Berhasil menyalin {$summary['copied']} jadwal dari minggu sebelumnya.";
+        if ($summary['skipped_locked'] > 0) {
+            $message .= " {$summary['skipped_locked']} hari terkunci dilewati.";
+        }
+
+        return redirect()->back()->with('flash', ['success' => $message]);
+    }
+
+    public function emergencyOverride(EmergencyOverrideDutyScheduleRequest $request): RedirectResponse
+    {
+        $validated = $request->validated();
+        $date = Carbon::parse($validated['date'], $this->dutySchedules->timezone())->startOfDay();
+        $replacement = User::query()->findOrFail($validated['user_id']);
+
+        $this->dutySchedules->emergencyOverride(
+            $date,
+            $replacement,
+            $request->user(),
+            $validated['reason'],
+        );
+
+        return redirect()->back()->with('flash', [
+            'success' => "Penggantian darurat hari ini dicatat untuk {$replacement->name}.",
         ]);
     }
 
@@ -252,6 +308,70 @@ class DutyScheduleController extends Controller
         DutyScheduleChanged::dispatch('holiday.deleted', $date, null);
 
         return redirect()->back()->with('flash', ['success' => 'Hari libur dihapus.']);
+    }
+
+    public function downloadHolidayTemplate(HolidayExcelService $excel): HttpResponse
+    {
+        $spreadsheet = $excel->generateTemplate();
+        $content = $excel->writeTemplateToString($spreadsheet);
+
+        return response($content, 200, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'attachment; filename="template-import-hari-libur.xlsx"',
+            'Cache-Control' => 'no-store, no-cache',
+        ]);
+    }
+
+    public function previewHolidayImport(ImportHolidaysFileRequest $request, HolidayExcelService $excel): JsonResponse
+    {
+        try {
+            $result = $excel->parseAndValidate($request->file('file'));
+        } catch (\Throwable) {
+            return response()->json([
+                'message' => 'File tidak dapat dibaca. Pastikan format .xlsx, .xls, atau .csv valid.',
+            ], 422);
+        }
+
+        return response()->json($result);
+    }
+
+    public function confirmHolidayImport(ConfirmHolidayImportRequest $request, HolidayExcelService $excel): JsonResponse
+    {
+        $validated = $request->validated();
+        $result = $excel->importRows(
+            rows: $validated['rows'],
+            duplicateMode: $validated['duplicate_mode'],
+            actorId: $request->user()->id,
+        );
+
+        AuditLogger::log(
+            eventType: 'holiday.imported',
+            category: 'jadwal',
+            actor: $request->user(),
+            request: $request,
+            meta: [
+                'imported' => $result['imported'],
+                'overwritten' => $result['overwritten'],
+                'skipped' => $result['skipped'],
+                'conflicts' => $result['conflicts'],
+                'duplicate_mode' => $validated['duplicate_mode'],
+                'years' => $result['years'],
+            ],
+        );
+
+        if ($result['imported'] > 0) {
+            DutyScheduleChanged::dispatch('holiday.imported', $result['dates'][0] ?? now()->toDateString(), null);
+        }
+
+        $message = "{$result['imported']} hari libur berhasil diimpor ({$result['skipped']} dilewati).";
+        if ($result['conflicts'] > 0) {
+            $message .= " {$result['conflicts']} jadwal pada tanggal terkait ditandai konflik.";
+        }
+
+        return response()->json([
+            'message' => $message,
+            ...$result,
+        ]);
     }
 
     /**

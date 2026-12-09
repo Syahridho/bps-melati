@@ -6,10 +6,13 @@ use App\Actions\RecordSettingUpdateAudit;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\RunSocialImportRequest;
 use App\Http\Requests\Settings\UpdateCommentClassifierRequest;
+use App\Jobs\PrepareSocialBackfillJob;
+use App\Jobs\ProcessSocialBackfillChunkJob;
 use App\Jobs\RunSocialImportJob;
 use App\Models\CommentImportRun;
 use App\Services\AuditLogger;
 use App\Services\Social\CommentClassifier;
+use App\Services\Social\MetaTokenService;
 use App\Services\Social\RuleRepository;
 use App\Services\Social\SocialCommentImporter;
 use App\Services\Social\YouTubeOAuthService;
@@ -31,7 +34,14 @@ class CommentClassifierController extends Controller
         return Inertia::render('settings/comment-classifier/index', [
             'rules' => $rules,
             'importStatuses' => $this->allPlatformStatuses(),
+            'importSummary' => CommentImportRun::aggregateSummary(),
+            'backfillConfig' => [
+                'max_range_days' => max(1, (int) config('services.social_import.backfill.max_range_days', 730)),
+                'default_max_comments' => max(1, (int) config('services.social_import.backfill.default_max_comments', 5000)),
+                'max_comments_limit' => max(100, (int) config('services.social_import.backfill.max_comments_limit', 20000)),
+            ],
             'youtubeConnection' => app(YouTubeOAuthService::class)->connectionSummary(),
+            'metaConnection' => app(MetaTokenService::class)->summary(),
         ]);
     }
 
@@ -131,6 +141,9 @@ class CommentClassifierController extends Controller
     {
         $platform = $request->validated('platform');
         $platforms = $platform === 'all' ? ['youtube', 'facebook', 'instagram'] : [$platform];
+        $range = $request->resolvedRange();
+        $skipExisting = $request->has('skip_existing') ? $request->boolean('skip_existing') : true;
+        $maxComments = (int) ($request->validated('max_comments') ?? config('services.social_import.backfill.default_max_comments', 5000));
 
         $dispatched = [];
         $locked = [];
@@ -142,15 +155,38 @@ class CommentClassifierController extends Controller
                 continue;
             }
 
-            CommentImportRun::create([
-                'platform' => $p,
-                'status' => 'running',
-                'started_at' => now(),
-                'triggered_by' => 'user:'.$request->user()?->id,
-                'user_id' => $request->user()?->id,
-            ]);
+            if ($range['is_backfill']) {
+                $run = CommentImportRun::create([
+                    'platform' => $p,
+                    'is_backfill' => true,
+                    'range_preset' => $range['preset'],
+                    'since' => $range['since'],
+                    'until' => $range['until'],
+                    'skip_existing' => $skipExisting,
+                    'max_comments' => $maxComments,
+                    'status' => 'queued',
+                    'started_at' => now(),
+                    'triggered_by' => 'user:'.$request->user()?->id,
+                    'trigger_source' => 'manual',
+                    'user_id' => $request->user()?->id,
+                ]);
 
-            RunSocialImportJob::dispatch($p, $request->user()?->id);
+                PrepareSocialBackfillJob::dispatch($run->id);
+            } else {
+                CommentImportRun::create([
+                    'platform' => $p,
+                    'is_backfill' => false,
+                    'range_preset' => 'latest',
+                    'status' => 'running',
+                    'started_at' => now(),
+                    'triggered_by' => 'user:'.$request->user()?->id,
+                    'trigger_source' => 'manual',
+                    'user_id' => $request->user()?->id,
+                ]);
+
+                RunSocialImportJob::dispatch($p, $request->user()?->id);
+            }
+
             $dispatched[] = $p;
         }
 
@@ -164,11 +200,16 @@ class CommentClassifierController extends Controller
         }
 
         AuditLogger::log(
-            eventType: 'social_import.triggered',
+            eventType: $range['is_backfill'] ? 'social_import.backfill_triggered' : 'social_import.triggered',
             category: 'setting',
             actor: $request->user(),
             meta: [
                 'platform' => $platform,
+                'preset' => $range['preset'],
+                'since' => $range['since']?->toIso8601String(),
+                'until' => $range['until']?->toIso8601String(),
+                'skip_existing' => $skipExisting,
+                'max_comments' => $maxComments,
                 'dispatched' => $dispatched,
                 'locked' => $locked,
             ],
@@ -176,10 +217,12 @@ class CommentClassifierController extends Controller
         );
 
         return response()->json([
-            'message' => 'Impor komentar dijadwalkan.',
+            'message' => $range['is_backfill'] ? 'Impor historis dijadwalkan di background.' : 'Impor komentar dijadwalkan.',
             'dispatched' => $dispatched,
             'locked' => $locked,
             'statuses' => $this->allPlatformStatuses(),
+            'history' => CommentImportRun::recentHistory(),
+            'summary' => CommentImportRun::aggregateSummary(),
         ]);
     }
 
@@ -187,6 +230,105 @@ class CommentClassifierController extends Controller
     {
         return response()->json([
             'statuses' => $this->allPlatformStatuses(),
+            'history' => CommentImportRun::recentHistory(),
+        ]);
+    }
+
+    public function importSummary(Request $request): JsonResponse
+    {
+        $period = (string) $request->query('period', '7d');
+        $platform = (string) $request->query('platform', 'all');
+        $source = (string) $request->query('source', 'all');
+
+        return response()->json([
+            'summary' => CommentImportRun::aggregateSummary($period, $platform, $source),
+        ]);
+    }
+
+    public function importHistory(Request $request): JsonResponse
+    {
+        $platform = (string) $request->query('platform', 'all');
+        $source = (string) $request->query('source', 'all');
+        $status = (string) $request->query('status', 'all');
+        $perPage = (int) $request->query('per_page', 10);
+
+        return response()->json([
+            'history' => CommentImportRun::paginatedHistory($platform, $source, $status, $perPage),
+        ]);
+    }
+
+    public function cancelImport(Request $request, CommentImportRun $run): JsonResponse
+    {
+        abort_unless($request->user()?->isAdmin() ?? false, 403);
+
+        if (! in_array($run->status, ['queued', 'running'], true)) {
+            return response()->json([
+                'message' => 'Proses impor ini sudah tidak berjalan.',
+            ], 422);
+        }
+
+        $updates = ['cancel_requested_at' => now()];
+        if ($run->status === 'queued') {
+            $updates['status'] = 'cancelled';
+            $updates['finished_at'] = now();
+        }
+
+        $run->update($updates);
+
+        AuditLogger::log(
+            eventType: 'social_import.backfill_cancelled',
+            category: 'setting',
+            actor: $request->user(),
+            meta: ['run_id' => $run->id, 'platform' => $run->platform],
+        );
+
+        return response()->json([
+            'message' => 'Pembatalan impor dicatat.',
+            'statuses' => $this->allPlatformStatuses(),
+            'history' => CommentImportRun::recentHistory(),
+        ]);
+    }
+
+    public function resumeImport(Request $request, CommentImportRun $run): JsonResponse
+    {
+        abort_unless($request->user()?->isAdmin() ?? false, 403);
+
+        if (! $run->canResume()) {
+            return response()->json([
+                'message' => 'Proses impor ini tidak dapat dilanjutkan.',
+            ], 422);
+        }
+
+        if ($this->isPlatformLocked($run->platform)) {
+            return response()->json([
+                'message' => "Impor {$this->platformLabel($run->platform)} sedang berjalan.",
+            ], 409);
+        }
+
+        $run->update([
+            'status' => 'queued',
+            'error_message' => null,
+            'cancel_requested_at' => null,
+            'finished_at' => null,
+        ]);
+
+        ProcessSocialBackfillChunkJob::dispatch($run->id);
+
+        AuditLogger::log(
+            eventType: 'social_import.backfill_resumed',
+            category: 'setting',
+            actor: $request->user(),
+            meta: [
+                'run_id' => $run->id,
+                'platform' => $run->platform,
+                'offset' => $run->cursor_state['offset'] ?? 0,
+            ],
+        );
+
+        return response()->json([
+            'message' => 'Impor historis dilanjutkan dari titik terakhir.',
+            'statuses' => $this->allPlatformStatuses(),
+            'history' => CommentImportRun::recentHistory(),
         ]);
     }
 
@@ -215,7 +357,7 @@ class CommentClassifierController extends Controller
             ->latest('id')
             ->first();
 
-        return $latest !== null && $latest->status === 'running' && ! $latest->isStaleRunning();
+        return $latest !== null && in_array($latest->status, ['queued', 'running'], true) && ! $latest->isStaleRunning();
     }
 
     private function platformLabel(string $platform): string

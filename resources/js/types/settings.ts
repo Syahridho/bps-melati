@@ -139,18 +139,105 @@ export type SetSettingField = <K extends keyof SettingValues>(field: K, value: S
 
 // Impor Komentar Media Sosial
 export type SocialPlatform = 'youtube' | 'facebook' | 'instagram';
-export type SocialImportState = 'idle' | 'running' | 'success' | 'failed';
+export type SocialImportState = 'idle' | 'queued' | 'running' | 'success' | 'failed' | 'cancelled';
+export type SocialImportPreset = 'latest' | '7d' | '30d' | '90d' | '6m' | '1y' | 'custom';
+
+export interface ClassificationDistributionSummary {
+    has_data: boolean;
+    fetched: number;
+    classified_total: number;
+    counts: {
+        pengaduan: number;
+        aspirasi: number;
+        permintaan_informasi: number;
+        thread_replies: number;
+        skipped: number;
+    };
+    percentages_of_fetched: {
+        pengaduan: number | null;
+        aspirasi: number | null;
+        permintaan_informasi: number | null;
+        thread_replies: number | null;
+        skipped: number | null;
+    };
+    percentages_of_classified: {
+        pengaduan: number | null;
+        aspirasi: number | null;
+        permintaan_informasi: number | null;
+    };
+}
+
+export interface SocialImportAggregateSummary {
+    period: 'today' | '7d' | '30d' | 'all' | string;
+    platform: 'all' | SocialPlatform | string;
+    source: 'all' | 'manual' | 'schedule' | string;
+    runs_count: number;
+    fetched: number;
+    created: number;
+    skipped: number;
+    summary: ClassificationDistributionSummary;
+}
 
 export interface SocialImportStatus {
+    id?: number | null;
     platform: SocialPlatform;
     status: SocialImportState;
+    is_backfill?: boolean;
+    range_preset?: SocialImportPreset | string;
+    since?: string | null;
+    until?: string | null;
+    media_total?: number;
+    media_processed?: number;
     started_at: string | null;
     finished_at: string | null;
     fetched: number;
     created: number;
     skipped: number;
     skipped_reasons: Record<string, number>;
+    trigger_source?: 'manual' | 'schedule' | string;
+    triggered_by_name?: string | null;
+    classification_summary?: ClassificationDistributionSummary | null;
     error_message: string | null;
+    can_cancel?: boolean;
+    can_resume?: boolean;
+}
+
+export interface SocialImportHistoryItem {
+    id: number;
+    platform: SocialPlatform | string;
+    status: SocialImportState;
+    is_backfill: boolean;
+    range_preset: string;
+    since: string | null;
+    until: string | null;
+    fetched: number;
+    created: number;
+    skipped: number;
+    skipped_reasons?: Record<string, number>;
+    media_total: number;
+    media_processed: number;
+    started_at: string | null;
+    finished_at: string | null;
+    trigger_source?: 'manual' | 'schedule' | string;
+    triggered_by_name: string;
+    classification_summary?: ClassificationDistributionSummary | null;
+    error_message: string | null;
+}
+
+export interface PaginatedSocialImportHistory {
+    data: SocialImportHistoryItem[];
+    current_page: number;
+    last_page: number;
+    per_page: number;
+    total: number;
+    from: number | null;
+    to: number | null;
+}
+
+export interface SocialBackfillConfig {
+    max_range_days: number;
+    default_max_comments: number;
+    max_comments_limit: number;
 }
 
 export type SocialImportStatusMap = Record<SocialPlatform, SocialImportStatus>;
@@ -263,6 +350,40 @@ export interface SensorDeleteDialogProps {
     word: CensoredWordItem | null;
     onClose: () => void;
     onConfirm: () => void;
+}
+
+export interface MetaConnectionSummary {
+    provider: string;
+    configured: boolean;
+    token_last_four: string | null;
+    token_status: string;
+    token_type: string | null;
+    expires_at: string | null;
+    never_expires: boolean;
+    last_checked_at: string | null;
+    last_error_code: string | null;
+    last_error: string | null;
+    scopes: string[];
+    status: string;
+    ig_user_id: string | null;
+    ig_username: string | null;
+    page_id?: string | null;
+    checked: boolean;
+    app_credentials_warning?: string | null;
+    facebook?: {
+        ok: boolean;
+        page_id: string | null;
+        page_token_resolved: boolean;
+        required_permissions: Array<{ scope: string; granted: boolean }>;
+        missing_permissions: string[];
+        message: string;
+    } | null;
+    instagram?: {
+        ok: boolean;
+        ig_user_id: string | null;
+        ig_username: string | null;
+        message: string;
+    } | null;
 }
 
 export interface YouTubeConnectionSummary {

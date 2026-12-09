@@ -48,6 +48,7 @@ export interface SharedData {
     notifications_unread_count?: number;
     vapid_public_key?: string;
     delivery_health?: DeliveryHealth | null;
+    meta_token_issue?: { message: string; url: string } | null;
     [key: string]: unknown;
 }
 

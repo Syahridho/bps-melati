@@ -242,7 +242,7 @@ test('incoming reports detail still shows system and staff responses', function 
         );
 });
 
-test('response message containing URL and permission text is stored exactly once', function () {
+test('response message containing internal path and permission text is rejected', function () {
     Mail::fake();
 
     $ticket = Ticket::create([
@@ -264,12 +264,11 @@ test('response message containing URL and permission text is stored exactly once
             'response_type' => 'respon_awal',
             'response_message' => $message,
         ])
-        ->assertRedirect();
+        ->assertSessionHasErrors('response_message');
 
     $responses = TicketResponse::where('ticket_id', $ticket->id)->get();
 
-    expect($responses)->toHaveCount(1)
-        ->and($responses->first()->message)->toBe($message);
+    expect($responses)->toHaveCount(0);
 });
 
 test('reply message made of one repeated fragment is rejected before it is stored', function () {

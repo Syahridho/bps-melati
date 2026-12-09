@@ -12,10 +12,14 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { type DutyDay, type DutyOperator, type DutyWeek } from '@/types/duty-schedule';
-import { CalendarDays, Clock, GripVertical, TriangleAlert, X } from 'lucide-react';
+import { CalendarDays, Clock, GripVertical, Lock, ShieldAlert, TriangleAlert, X } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -25,6 +29,7 @@ interface WeeklyBoardProps {
     processing: boolean;
     onAssign: (date: string, userId: number, confirmPending?: boolean) => void;
     onRemove: (date: string) => void;
+    onEmergencyOverride?: (date: string, userId: number, reason: string) => void;
 }
 
 interface PendingAction {
@@ -33,6 +38,8 @@ interface PendingAction {
     title: string;
     description: string;
 }
+
+const LOCKED_TOOLTIP = 'Terkunci: hari ini/hari yang sudah lewat tidak bisa diubah';
 
 function initials(name: string): string {
     return name
@@ -44,6 +51,10 @@ function initials(name: string): string {
 }
 
 function forbidReason(day: DutyDay, userId: number | null): string | null {
+    if (day.is_locked) {
+        return LOCKED_TOOLTIP;
+    }
+
     if (!day.is_work_day) {
         return 'Akhir pekan — tidak ada jadwal piket.';
     }
@@ -62,10 +73,13 @@ function forbidReason(day: DutyDay, userId: number | null): string | null {
     return null;
 }
 
-export default function WeeklyBoard({ week, operators, processing, onAssign, onRemove }: WeeklyBoardProps) {
+export default function WeeklyBoard({ week, operators, processing, onAssign, onRemove, onEmergencyOverride }: WeeklyBoardProps) {
     const [draggingId, setDraggingId] = useState<number | null>(null);
     const [dragOverDate, setDragOverDate] = useState<string | null>(null);
     const [confirmAction, setConfirmAction] = useState<PendingAction | null>(null);
+    const [overrideDay, setOverrideDay] = useState<DutyDay | null>(null);
+    const [overrideOperatorId, setOverrideOperatorId] = useState<string>('');
+    const [overrideReason, setOverrideReason] = useState<string>('');
 
     const operatorById = (id: number | null): DutyOperator | undefined => operators.find((operator) => operator.id === id);
 
@@ -108,11 +122,40 @@ export default function WeeklyBoard({ week, operators, processing, onAssign, onR
         const userId = Number(raw);
         setDraggingId(null);
 
+        if (day.is_locked) {
+            toast.error(LOCKED_TOOLTIP);
+            return;
+        }
+
         if (!Number.isFinite(userId) || userId <= 0) {
             return;
         }
 
         askAssign(day, userId);
+    };
+
+    const openOverrideDialog = (day: DutyDay) => {
+        setOverrideDay(day);
+        setOverrideOperatorId('');
+        setOverrideReason('');
+    };
+
+    const submitOverride = () => {
+        if (!overrideDay || !onEmergencyOverride) {
+            return;
+        }
+        const userId = Number(overrideOperatorId);
+        const trimmed = overrideReason.trim();
+        if (!Number.isFinite(userId) || userId <= 0) {
+            toast.error('Pilih operator pengganti terlebih dahulu.');
+            return;
+        }
+        if (trimmed.length < 10) {
+            toast.error('Alasan penggantian darurat minimal 10 karakter.');
+            return;
+        }
+        onEmergencyOverride(overrideDay.date, userId, trimmed);
+        setOverrideDay(null);
     };
 
     return (
@@ -124,7 +167,7 @@ export default function WeeklyBoard({ week, operators, processing, onAssign, onR
                         Panel Operator
                     </CardTitle>
                     <p className="text-muted-foreground text-xs">
-                        Seret kartu operator ke kolom hari, atau gunakan pilihan operator di tiap hari untuk layar sentuh.
+                        Seret kartu operator ke kolom hari mendatang (besok dan seterusnya), atau gunakan pilihan operator di tiap hari.
                     </p>
                 </CardHeader>
                 <CardContent>
@@ -150,7 +193,7 @@ export default function WeeklyBoard({ week, operators, processing, onAssign, onR
                                         draggingId === operator.id && 'opacity-50',
                                         processing && 'cursor-not-allowed opacity-60',
                                     )}
-                                    title="Seret ke kolom hari"
+                                    title="Seret ke kolom hari yang dapat diedit"
                                 >
                                     <Avatar className="size-6">
                                         {operator.avatar_url ? <AvatarImage src={operator.avatar_url} alt={operator.name} /> : null}
@@ -166,6 +209,7 @@ export default function WeeklyBoard({ week, operators, processing, onAssign, onR
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
                 {week.days.map((day) => {
+                    const isLocked = Boolean(day.is_locked);
                     const reason = forbidReason(day, draggingId);
                     const invalid = reason !== null;
                     const hasPending = day.pending_leaves.length > 0;
@@ -175,8 +219,11 @@ export default function WeeklyBoard({ week, operators, processing, onAssign, onR
                         <div
                             key={day.date}
                             onDragOver={(event) => {
-                                if (day.is_work_day && !invalid) {
+                                if (!isLocked && day.is_work_day && !invalid) {
                                     event.preventDefault();
+                                    event.dataTransfer.dropEffect = 'move';
+                                } else {
+                                    event.dataTransfer.dropEffect = 'none';
                                 }
                                 setDragOverDate(day.date);
                             }}
@@ -184,7 +231,9 @@ export default function WeeklyBoard({ week, operators, processing, onAssign, onR
                             onDrop={(event) => handleDrop(event, day)}
                             className={cn(
                                 'flex min-h-44 flex-col gap-3 rounded-lg border p-3 transition-colors',
-                                day.is_weekend && 'bg-muted/40 text-muted-foreground',
+                                isLocked && 'bg-muted/50',
+                                isLocked && draggingId !== null && 'cursor-not-allowed',
+                                day.is_weekend && !isLocked && 'bg-muted/40 text-muted-foreground',
                                 day.is_today && 'ring-primary ring-2',
                                 day.holiday !== null && 'border-destructive/60 bg-destructive/10',
                                 isConflict && 'border-destructive/60 bg-destructive/10',
@@ -194,7 +243,27 @@ export default function WeeklyBoard({ week, operators, processing, onAssign, onR
                         >
                             <div className="space-y-1">
                                 <div className="flex items-center justify-between gap-1">
-                                    <p className="text-sm font-semibold">{day.weekday}</p>
+                                    <div className="flex items-center gap-1.5">
+                                        <p className="text-sm font-semibold">{day.weekday}</p>
+                                        {isLocked ? (
+                                            <TooltipProvider>
+                                                <Tooltip>
+                                                    <TooltipTrigger asChild>
+                                                        <span
+                                                            className="text-muted-foreground inline-flex items-center"
+                                                            aria-label={LOCKED_TOOLTIP}
+                                                            title={LOCKED_TOOLTIP}
+                                                        >
+                                                            <Lock className="size-3.5" />
+                                                        </span>
+                                                    </TooltipTrigger>
+                                                    <TooltipContent>
+                                                        <p>{LOCKED_TOOLTIP}</p>
+                                                    </TooltipContent>
+                                                </Tooltip>
+                                            </TooltipProvider>
+                                        ) : null}
+                                    </div>
                                     {day.is_today ? <Badge variant="secondary">Hari ini</Badge> : null}
                                 </div>
                                 <p className="text-muted-foreground text-xs">
@@ -238,21 +307,32 @@ export default function WeeklyBoard({ week, operators, processing, onAssign, onR
                                                 <p className="text-destructive text-[11px] font-medium">Perlu pengganti</p>
                                             ) : null}
                                         </div>
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon"
-                                            className="size-7"
-                                            disabled={processing}
-                                            onClick={() => onRemove(day.date)}
-                                            aria-label={`Hapus jadwal ${day.weekday}`}
-                                        >
-                                            <X className="size-3.5" />
-                                        </Button>
+                                        {!isLocked ? (
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon"
+                                                className="size-7"
+                                                disabled={processing}
+                                                onClick={() => onRemove(day.date)}
+                                                aria-label={`Hapus jadwal ${day.weekday}`}
+                                            >
+                                                <X className="size-3.5" />
+                                            </Button>
+                                        ) : null}
                                     </div>
                                 </div>
                             ) : day.is_work_day && day.holiday === null ? (
                                 <p className="text-muted-foreground text-xs">Belum ada operator.</p>
+                            ) : null}
+
+                            {day.override ? (
+                                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-800 dark:text-amber-300">
+                                    <p className="font-medium">
+                                        Diganti: {day.override.original_operator?.name ?? 'Kosong'} → {day.override.replacement_operator.name}
+                                    </p>
+                                    <p className="mt-0.5 opacity-90">({day.override.reason})</p>
+                                </div>
                             ) : null}
 
                             {draggingId !== null && invalid ? (
@@ -266,28 +346,54 @@ export default function WeeklyBoard({ week, operators, processing, onAssign, onR
                             ) : null}
 
                             {day.is_work_day && day.holiday === null ? (
-                                <div className="mt-auto">
-                                    <Select
-                                        value={day.schedule ? String(day.schedule.operator.id) : ''}
-                                        onValueChange={(value) => {
-                                            const userId = Number(value);
-                                            if (Number.isFinite(userId) && userId > 0) {
-                                                askAssign(day, userId);
-                                            }
-                                        }}
-                                        disabled={processing}
-                                    >
-                                        <SelectTrigger className="h-8 w-full text-xs" aria-label={`Pilih operator ${day.weekday}`}>
-                                            <SelectValue placeholder="Pilih operator" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {operators.map((operator) => (
-                                                <SelectItem key={operator.id} value={String(operator.id)}>
-                                                    {operator.name}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                <div className="mt-auto space-y-2">
+                                    {isLocked ? (
+                                        <div
+                                            className="bg-muted text-muted-foreground flex h-8 w-full cursor-not-allowed items-center justify-between rounded-md border px-2.5 text-xs"
+                                            title={LOCKED_TOOLTIP}
+                                        >
+                                            <span className="truncate">
+                                                {day.schedule ? day.schedule.operator.name : 'Terkunci (tidak dapat diubah)'}
+                                            </span>
+                                            <Lock className="size-3 shrink-0" />
+                                        </div>
+                                    ) : (
+                                        <Select
+                                            value={day.schedule ? String(day.schedule.operator.id) : ''}
+                                            onValueChange={(value) => {
+                                                const userId = Number(value);
+                                                if (Number.isFinite(userId) && userId > 0) {
+                                                    askAssign(day, userId);
+                                                }
+                                            }}
+                                            disabled={processing}
+                                        >
+                                            <SelectTrigger className="h-8 w-full text-xs" aria-label={`Pilih operator ${day.weekday}`}>
+                                                <SelectValue placeholder="Pilih operator" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {operators.map((operator) => (
+                                                    <SelectItem key={operator.id} value={String(operator.id)}>
+                                                        {operator.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    )}
+
+                                    {day.can_emergency_override && onEmergencyOverride ? (
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            className="h-7 w-full gap-1 border-amber-500/40 text-[11px] text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                                            disabled={processing}
+                                            onClick={() => openOverrideDialog(day)}
+                                        >
+                                            <ShieldAlert className="size-3" />
+                                            Penggantian darurat
+                                        </Button>
+                                    ) : null}
                                 </div>
                             ) : null}
                         </div>
@@ -297,7 +403,8 @@ export default function WeeklyBoard({ week, operators, processing, onAssign, onR
 
             <p className="text-muted-foreground flex items-center gap-1 text-xs">
                 <CalendarDays className="size-3.5" />
-                Sabtu dan Minggu nonaktif. Merah = libur/cuti/konflik, kuning = pengajuan menunggu, biru = hari ini.
+                Sabtu dan Minggu nonaktif. Hari ini dan hari yang sudah lewat terkunci (read-only). Merah = libur/cuti/konflik, kuning = pengajuan
+                menunggu, biru = hari ini.
             </p>
 
             <AlertDialog open={confirmAction !== null} onOpenChange={(open) => !open && setConfirmAction(null)}>
@@ -309,18 +416,67 @@ export default function WeeklyBoard({ week, operators, processing, onAssign, onR
                     <AlertDialogFooter>
                         <AlertDialogCancel>Batal</AlertDialogCancel>
                         <AlertDialogAction
-                                            onClick={() => {
-                                    if (confirmAction) {
-                                        onAssign(confirmAction.date, confirmAction.userId, true);
-                                    }
-                                    setConfirmAction(null);
-                                }}
+                            onClick={() => {
+                                if (confirmAction) {
+                                    onAssign(confirmAction.date, confirmAction.userId, true);
+                                }
+                                setConfirmAction(null);
+                            }}
                         >
                             Lanjutkan
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
+
+            <Dialog open={overrideDay !== null} onOpenChange={(open) => !open && setOverrideDay(null)}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Penggantian Darurat Hari Ini</DialogTitle>
+                        <DialogDescription>
+                            Jadwal asli ({overrideDay?.schedule?.operator.name ?? 'Kosong'}) tetap dipertahankan sebagai riwayat. Penggantian dicatat
+                            terpisah dan masuk Audit Log.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-4">
+                        <div className="space-y-2">
+                            <Label htmlFor="override-operator">Operator Pengganti</Label>
+                            <Select value={overrideOperatorId} onValueChange={setOverrideOperatorId}>
+                                <SelectTrigger id="override-operator">
+                                    <SelectValue placeholder="Pilih operator pengganti" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {operators
+                                        .filter((op) => op.id !== overrideDay?.schedule?.operator.id)
+                                        .map((operator) => (
+                                            <SelectItem key={operator.id} value={String(operator.id)}>
+                                                {operator.name}
+                                            </SelectItem>
+                                        ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="override-reason">Alasan Penggantian (min. 10 karakter)</Label>
+                            <Textarea
+                                id="override-reason"
+                                value={overrideReason}
+                                onChange={(e) => setOverrideReason(e.target.value)}
+                                placeholder="Contoh: Operator mendadak sakit demam tinggi sejak pagi hari."
+                                rows={3}
+                            />
+                        </div>
+                    </div>
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={() => setOverrideDay(null)}>
+                            Batal
+                        </Button>
+                        <Button type="button" onClick={submitOverride} disabled={processing}>
+                            Simpan Penggantian Darurat
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

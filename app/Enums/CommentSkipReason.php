@@ -17,7 +17,7 @@ enum CommentSkipReason: string
         return match ($this) {
             self::Duplicate => 'duplikat',
             self::OwnAccount => 'akun sendiri',
-            self::OwnReply => 'balasan sendiri',
+            self::OwnReply => 'balasan sendiri disinkronkan',
             self::TooShort => 'terlalu pendek',
             self::TooFewWords => 'kata terlalu sedikit',
             self::IgnoredOnly => 'hanya kata diabaikan',

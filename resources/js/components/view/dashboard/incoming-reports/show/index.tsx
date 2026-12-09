@@ -1,6 +1,7 @@
 import CompletedStamp from '@/components/atoms/completed-stamp';
 import { extractSocialPlatform } from '@/components/atoms/social-platform-icon';
 import { AttachmentPreviewDialog } from '@/components/molecules/attachment-preview-dialog';
+import { type DeliveryFilterValue } from '@/components/molecules/delivery-filter-tabs';
 import { IncomingReportsPresenceBar } from '@/components/molecules/incoming-reports-presence-bar';
 import { TicketFlagButton } from '@/components/molecules/ticket-flag-button';
 import { IncomingReportsDeleteDialog } from '@/components/organisms/incoming-reports/incoming-reports-delete-dialog';
@@ -21,17 +22,18 @@ import { TicketDetailLayout } from '@/components/organisms/ticket-detail/ticket-
 import { TicketEditDeleteActions } from '@/components/organisms/ticket-detail/ticket-edit-delete-actions';
 import { TicketInfoGrid } from '@/components/organisms/ticket-detail/ticket-info-grid';
 import { TicketResponseHistory } from '@/components/organisms/ticket-detail/ticket-response-history';
+import { type TimelineReplyTarget, UnifiedChatTimeline } from '@/components/organisms/ticket-detail/unified-chat-timeline';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { useAttachmentPreviewItem } from '@/hooks/use-attachment-preview-item';
 import { useFlashMessage } from '@/hooks/use-flash-message';
+import { useNavContext } from '@/hooks/use-nav-context';
 import { useTicketEditDelete } from '@/hooks/use-ticket-edit-delete';
 import { useTicketLive } from '@/hooks/use-ticket-live';
-import { resolveBackTarget } from '@/lib/incoming-reports-nav';
 import { resolveTicketPermissions } from '@/lib/ticket-permissions';
 import { type ReplyConflict, type ShowProps } from '@/types/incoming-reports';
-import { usePage } from '@inertiajs/react';
-import { UserRoundCog } from 'lucide-react';
+import { router, usePage } from '@inertiajs/react';
+import { RefreshCw, UserRoundCog } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -46,19 +48,43 @@ export default function ShowIncomingReportsView() {
         activeAssignmentMode = 'free',
         replyDelivery,
         youtubeConnected = null,
-        from,
+        instagramThread = null,
     } = usePage<ShowProps>().props;
-    const { url } = usePage();
     const routePrefix = auth.user.role === 'admin' ? 'dashboard.admin' : 'dashboard.operator';
 
-    const back = resolveBackTarget({ from, url, routePrefix });
+    const back = useNavContext();
     const perms = resolveTicketPermissions(can, auth.user.role);
 
     const [showReplyForm, setShowReplyForm] = useState(false);
+    const [replyBubble, setReplyBubble] = useState<{ id: number; username: string | null } | null>(null);
+    const [replyTarget, setReplyTarget] = useState<TimelineReplyTarget | null>(null);
+    const [forwardedQuote, setForwardedQuote] = useState<{ text: string; key: number } | null>(null);
     const [showOriginal, setShowOriginal] = useState(false);
     const [isReassignOpen, setIsReassignOpen] = useState(false);
+    const [syncingThread, setSyncingThread] = useState(false);
+    const [deliveryFilter, setDeliveryFilter] = useState<DeliveryFilterValue>('all');
     const [conflict, setConflict] = useState<ReplyConflict | null>(flash?.conflict ?? null);
+
+    useEffect(() => {
+        setDeliveryFilter('all');
+    }, [ticket.id]);
     const toggleOriginal = () => setShowOriginal((prev) => !prev);
+
+    const handleSyncThread = () => {
+        if (syncingThread) {
+            return;
+        }
+
+        router.post(
+            route(`${routePrefix}.incoming-reports.sync-thread`, { ticket: ticket.id }),
+            {},
+            {
+                preserveScroll: true,
+                onStart: () => setSyncingThread(true),
+                onFinish: () => setSyncingThread(false),
+            },
+        );
+    };
 
     const preview = useAttachmentPreviewItem();
     const flashMessage = useFlashMessage(flash?.success);
@@ -93,6 +119,51 @@ export default function ShowIncomingReportsView() {
         responses: live.responses,
     });
 
+    const currentBubble = instagramThread?.bubbles.find((bubble) => bubble.is_current) ?? null;
+    const threadUsernames = (instagramThread?.bubbles ?? [])
+        .filter((bubble) => !bubble.is_own && bubble.username)
+        .map((bubble) => bubble.username as string)
+        .filter((username, index, all) => all.indexOf(username) === index);
+
+    const openReplyForm = () => {
+        if (showReplyForm) {
+            setShowReplyForm(false);
+
+            return;
+        }
+
+        const defaultUsername = currentBubble?.is_own ? null : (currentBubble?.username ?? null);
+        setReplyBubble({
+            id: currentBubble?.id ?? ticket.id,
+            username: defaultUsername,
+        });
+        setReplyTarget(
+            currentBubble
+                ? {
+                      kind: 'ticket',
+                      id: currentBubble.id,
+                      authorLabel: `@${currentBubble.username ?? 'pelapor'}`,
+                      username: defaultUsername,
+                      excerpt: currentBubble.content,
+                  }
+                : null,
+        );
+        setShowReplyForm(true);
+    };
+
+    const handleTimelineReply = (target: TimelineReplyTarget) => {
+        if (target.kind === 'ticket') {
+            setReplyBubble({ id: target.id, username: target.username });
+        }
+        setReplyTarget(target);
+        setShowReplyForm(true);
+    };
+
+    const handleForwardToComposer = (quoteText: string) => {
+        setForwardedQuote({ text: quoteText, key: Date.now() });
+        setShowReplyForm(true);
+    };
+
     const hasResponAwal =
         live.responses.some((r) => r.type === 'respon_awal') ||
         live.status === 'respon_awal' ||
@@ -104,8 +175,8 @@ export default function ShowIncomingReportsView() {
     return (
         <TicketDetailLayout
             ticketNumber={ticket.ticket_number}
-            backHref={back.href}
-            backLabel={back.label}
+            backHref={back.backHref}
+            backLabel={back.backLabel}
             successMessage={flashMessage.message}
             headerActions={
                 <TicketFlagButton
@@ -225,16 +296,174 @@ export default function ShowIncomingReportsView() {
 
             {perms.viewAssignmentHistory && <TicketAssignmentHistory logs={assignmentLogs} />}
 
-            <TicketResponseHistory
+            {instagramThread && ((instagramThread.related_tickets?.length ?? 0) > 0 || instagramThread.last_official_reply) ? (
+                <div className="bg-card rounded-lg border p-4 shadow-xs">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-sm font-semibold">Thread terkait</h3>
+                        {instagramThread.last_official_reply ? (
+                            <span className="text-muted-foreground text-xs">
+                                Balasan terakhir akun resmi: <strong className="text-foreground">{instagramThread.last_official_reply.author}</strong>
+                                {instagramThread.last_official_reply.sent_at
+                                    ? ` · ${new Date(instagramThread.last_official_reply.sent_at).toLocaleString('id-ID', {
+                                          day: '2-digit',
+                                          month: 'short',
+                                          year: 'numeric',
+                                          hour: '2-digit',
+                                          minute: '2-digit',
+                                      })}`
+                                    : ''}
+                            </span>
+                        ) : (
+                            <span className="text-muted-foreground text-xs">Belum ada balasan akun resmi di thread ini</span>
+                        )}
+                    </div>
+                    {instagramThread.related_tickets && instagramThread.related_tickets.length > 0 ? (
+                        <div className="flex flex-wrap gap-2">
+                            {instagramThread.related_tickets.map((rel) => (
+                                <a
+                                    key={rel.id}
+                                    href={rel.url}
+                                    className="hover:bg-accent inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors"
+                                >
+                                    <span className="font-mono font-medium">{rel.ticket_number}</span>
+                                    <span className="text-muted-foreground">
+                                        {rel.username ? `@${rel.username}` : (rel.reporter_name ?? 'Pelapor')}
+                                    </span>
+                                    <span className="bg-secondary text-secondary-foreground rounded px-1.5 py-0.5 text-[10px] capitalize">
+                                        {rel.status.replace('_', ' ')}
+                                    </span>
+                                </a>
+                            ))}
+                        </div>
+                    ) : null}
+                </div>
+            ) : null}
+
+            {instagramThread ? (
+                <UnifiedChatTimeline
+                    ticketStatus={live.status}
+                    hasResponAwal={hasResponAwal}
+                    storeResponseUrl={route(`${routePrefix}.incoming-reports.responses.store`, { ticket: ticket.id })}
+                    instagramThread={instagramThread}
+                    responses={detailData.responses}
+                    readOnly={false}
+                    showReplyForm={showReplyForm}
+                    canReply={Boolean(perms.reply)}
+                    canResend={auth.user.role === 'admin'}
+                    reporterEmail={ticket.reporter_email ?? ''}
+                    onToggleReply={perms.reply ? openReplyForm : undefined}
+                    onReplyToTarget={handleTimelineReply}
+                    onForwardToComposer={handleForwardToComposer}
+                    onPreviewAttachment={previewAttachment}
+                    lastItemRef={live.lastItemRef}
+                    showDeliveryFilter={Boolean(can?.filter_delivery)}
+                    deliveryFilter={deliveryFilter}
+                    onDeliveryFilterChange={setDeliveryFilter}
+                    headerExtra={
+                        <div className="flex flex-wrap items-center gap-2">
+                            <IncomingReportsPresenceBar
+                                viewers={live.viewers}
+                                currentUserId={auth.user.id}
+                                typingNames={live.typingNames}
+                                className="min-w-0"
+                            />
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-7 gap-1.5 text-xs"
+                                onClick={handleSyncThread}
+                                disabled={syncingThread}
+                            >
+                                <RefreshCw className={`h-3.5 w-3.5 ${syncingThread ? 'animate-spin' : ''}`} />
+                                {syncingThread ? 'Menyinkronkan...' : 'Sinkronkan thread'}
+                            </Button>
+                        </div>
+                    }
+                    getResendUrl={(response) => route('dashboard.admin.incoming-reports.responses.resend', { ticket: ticket.id, response: response.id })}
+                    getResendSocialUrl={(response) =>
+                        route(`${routePrefix}.incoming-reports.responses.resend-social`, { ticket: ticket.id, response: response.id })
+                    }
+                    getResendSocialUrlFor={(responseId) =>
+                        route(`${routePrefix}.incoming-reports.responses.resend-social`, { ticket: ticket.id, response: responseId })
+                    }
+                    canDeliverInternal={replyDelivery?.mode === 'deliver'}
+                    getDeliverInternalUrl={(response) =>
+                        route(`${routePrefix}.incoming-reports.responses.deliver-internal`, { ticket: ticket.id, response: response.id })
+                    }
+                    deliveryTargetLabel="Instagram"
+                    reporterName={ticket.reporter_name}
+                    youtubeConnected={youtubeConnected}
+                    socialPlatform={extractSocialPlatform(ticket.source_app)}
+                    showOriginal={showOriginal}
+                    onToggle={toggleOriginal}
+                    footerExtra={
+                        perms.reply ? (
+                            <IncomingReportsReplyForm
+                                ticketId={ticket.id}
+                                ticketStatus={live.status}
+                                expectedVersion={live.liveVersion}
+                                hasResponAwal={hasResponAwal}
+                                routePrefix={routePrefix}
+                                open={showReplyForm && live.status !== 'selesai'}
+                                pendingNotice={live.pendingNotice}
+                                conflict={conflict}
+                                onDismissConflict={() => setConflict(null)}
+                                onCancel={() => {
+                                    setShowReplyForm(false);
+                                    setReplyTarget(null);
+                                }}
+                                onSuccess={() => {
+                                    setShowReplyForm(false);
+                                    setReplyBubble(null);
+                                    setReplyTarget(null);
+                                    setForwardedQuote(null);
+                                }}
+                                onPreviewFile={preview.preview}
+                                onTyping={live.broadcastTyping}
+                                currentUserId={auth.user.id}
+                                viewers={live.viewers}
+                                typingNames={live.typingNames}
+                                socialPlatform={extractSocialPlatform(ticket.source_app)}
+                                replyDelivery={replyDelivery}
+                                youtubeConnected={youtubeConnected}
+                                replyToTicketId={replyBubble?.id ?? currentBubble?.id ?? ticket.id}
+                                replyToUsername={replyBubble?.username ?? currentBubble?.username ?? null}
+                                replyTarget={replyTarget}
+                                onClearReplyTarget={() => setReplyTarget(null)}
+                                forwardedQuote={forwardedQuote}
+                                threadUsernames={threadUsernames}
+                                maxExtraTags={3}
+                            />
+                        ) : perms.claim && live.status !== 'selesai' ? (
+                            <p className="text-muted-foreground text-sm">
+                                {replyDelivery?.reason ?? 'Ambil tiket terlebih dahulu untuk membalas laporan ini.'}
+                            </p>
+                        ) : !perms.reply &&
+                          auth.user.role !== 'admin' &&
+                          live.status !== 'selesai' &&
+                          Boolean(detailData.assigned_to_name) &&
+                          Number(detailData.assigned_to) !== Number(auth.user.id) ? (
+                            <p className="text-muted-foreground text-sm">
+                                Laporan ini ditangani oleh <span className="text-foreground font-medium">{detailData.assigned_to_name}</span>.
+                            </p>
+                        ) : undefined
+                    }
+                />
+            ) : (
+                <TicketResponseHistory
                 responses={detailData.responses}
                 ticketStatus={live.status}
                 readOnly={false}
                 showReplyForm={showReplyForm}
                 canResend={auth.user.role === 'admin'}
                 reporterEmail={ticket.reporter_email ?? ''}
-                onToggleReply={perms.reply ? () => setShowReplyForm((prev) => !prev) : undefined}
+                onToggleReply={perms.reply ? openReplyForm : undefined}
                 onPreviewAttachment={previewAttachment}
                 lastItemRef={live.lastItemRef}
+                showDeliveryFilter={Boolean(can?.filter_delivery)}
+                deliveryFilter={deliveryFilter}
+                onDeliveryFilterChange={setDeliveryFilter}
                 headerExtra={
                     <IncomingReportsPresenceBar
                         viewers={live.viewers}
@@ -281,7 +510,10 @@ export default function ShowIncomingReportsView() {
                             conflict={conflict}
                             onDismissConflict={() => setConflict(null)}
                             onCancel={() => setShowReplyForm(false)}
-                            onSuccess={() => setShowReplyForm(false)}
+                            onSuccess={() => {
+                                setShowReplyForm(false);
+                                setReplyBubble(null);
+                            }}
                             onPreviewFile={preview.preview}
                             onTyping={live.broadcastTyping}
                             currentUserId={auth.user.id}
@@ -290,6 +522,10 @@ export default function ShowIncomingReportsView() {
                             socialPlatform={extractSocialPlatform(ticket.source_app)}
                             replyDelivery={replyDelivery}
                             youtubeConnected={youtubeConnected}
+                            replyToTicketId={replyBubble?.id ?? currentBubble?.id ?? ticket.id}
+                            replyToUsername={replyBubble?.username ?? currentBubble?.username ?? null}
+                            threadUsernames={threadUsernames}
+                            maxExtraTags={3}
                         />
                     ) : perms.claim && live.status !== 'selesai' ? (
                         <p className="text-muted-foreground text-sm">
@@ -305,7 +541,8 @@ export default function ShowIncomingReportsView() {
                         </p>
                     ) : undefined
                 }
-            />
+                />
+            )}
         </TicketDetailLayout>
     );
 }

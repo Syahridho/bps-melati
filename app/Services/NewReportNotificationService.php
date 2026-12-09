@@ -130,6 +130,43 @@ class NewReportNotificationService
     }
 
     /**
+     * Ringkasan tunggal untuk hasil impor historis (backfill) agar tidak memicu
+     * notifikasi/email massal per laporan.
+     */
+    public function notifyBackfillSummary(string $platformLabel, int $createdCount): int
+    {
+        if ($createdCount <= 0) {
+            return 0;
+        }
+
+        $admins = User::query()
+            ->where('is_active', true)
+            ->where('role', UserRole::Admin)
+            ->get();
+
+        if ($admins->isEmpty()) {
+            return 0;
+        }
+
+        foreach ($admins as $admin) {
+            $admin->notify(new LaporanNotification(
+                type: 'laporan_masuk',
+                data: [
+                    'id' => 0,
+                    'ticket_number' => 'IMPOR-HISTORIS',
+                    'type' => 'backfill',
+                    'title' => "Impor historis {$platformLabel} selesai",
+                    'message' => "{$createdCount} laporan baru dari impor historis {$platformLabel}.",
+                    'url' => '/dashboard/admin/incoming-reports',
+                ],
+                recipientUserIds: [$admin->id],
+            ));
+        }
+
+        return $admins->count();
+    }
+
+    /**
      * Tentukan penerima sesuai visibilitas per role dan mode penugasan:
      * - Semua Admin aktif selalu menerima.
      * - Operator aktif menerima bila mode Claim/Free, atau bila menjadi PIC pada Round Robin.

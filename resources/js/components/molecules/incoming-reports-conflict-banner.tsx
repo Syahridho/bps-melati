@@ -5,13 +5,15 @@ interface ConflictBannerProps {
     conflict: ReplyConflict;
     /** Dipakai untuk mengarahkan pengguna langsung ke aksi lanjutan (ubah jenis balasan). */
     onUseSubstantif?: () => void;
+    /** Dipakai untuk mengonfirmasi pengiriman ulang pada balasan ganda Instagram. */
+    onConfirmDuplicate?: () => void;
 }
 
 /**
- * Banner 409: orang lain sudah memberi Respon Awal lebih dulu.
- * Draft pengguna sengaja tidak dihapus — hanya jenis tanggapan yang disiapkan ulang.
+ * Banner 409: orang lain sudah memberi Respon Awal lebih dulu atau balasan ganda terdeteksi.
+ * Draft pengguna sengaja tidak dihapus — hanya jenis tanggapan atau konfirmasi yang disiapkan ulang.
  */
-export function IncomingReportsConflictBanner({ conflict, onUseSubstantif }: ConflictBannerProps) {
+export function IncomingReportsConflictBanner({ conflict, onUseSubstantif, onConfirmDuplicate }: ConflictBannerProps) {
     const respondedAt = conflict.responded_at
         ? new Date(conflict.responded_at).toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' })
         : null;
@@ -27,7 +29,15 @@ export function IncomingReportsConflictBanner({ conflict, onUseSubstantif }: Con
                             {conflict.responded_by} — {respondedAt}
                         </p>
                     )}
-                    {onUseSubstantif && (
+                    {conflict.code === 'duplicate_social_reply' && onConfirmDuplicate ? (
+                        <button
+                            type="button"
+                            onClick={onConfirmDuplicate}
+                            className="text-xs font-semibold underline underline-offset-2 hover:no-underline"
+                        >
+                            Tetap kirim?
+                        </button>
+                    ) : onUseSubstantif ? (
                         <button
                             type="button"
                             onClick={onUseSubstantif}
@@ -35,7 +45,7 @@ export function IncomingReportsConflictBanner({ conflict, onUseSubstantif }: Con
                         >
                             Lanjutkan sebagai Respon Substantif
                         </button>
-                    )}
+                    ) : null}
                 </div>
             </div>
         </div>

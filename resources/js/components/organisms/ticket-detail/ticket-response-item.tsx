@@ -179,9 +179,9 @@ export function TicketResponseItem({
         <div id={`response-${response.id}`} className={cn('mb-4 flex w-full scroll-mt-24', isReporter ? 'justify-end' : 'justify-start')}>
             <div
                 className={cn(
-                    'flex max-w-[85%] flex-col gap-1.5 sm:max-w-[70%]',
+                    'flex min-w-0 max-w-[85%] flex-col gap-1.5 sm:max-w-[min(70%,600px)]',
                     isReporter ? 'items-end' : 'items-start',
-                    (showEmailWarning || showSocialWarning) && 'w-full sm:w-[28rem]',
+                    (showEmailWarning || showSocialWarning) && 'w-full sm:w-[min(28rem,100%)]',
                 )}
             >
                 {/* Bagian Atas: Nama & Badge (DI LUAR BUBBLE) */}
@@ -190,6 +190,14 @@ export function TicketResponseItem({
                         {isSystem && <TimerOff className="mr-1 inline size-3.5" />}
                         {response.user_name}
                     </span>
+                    {isReporter && response.is_other_party && (
+                        <Badge
+                            variant="outline"
+                            className="h-4 border-slate-400/40 bg-slate-500/10 px-1.5 py-0 text-[10px] text-slate-700 dark:text-slate-300"
+                        >
+                            Pihak lain
+                        </Badge>
+                    )}
                     {!isReporter && (
                         <>
                             <Badge variant={responseTypeVariant(response.type)} className="h-4 px-1.5 py-0 text-[10px]">
@@ -204,6 +212,32 @@ export function TicketResponseItem({
                                     Internal
                                 </Badge>
                             )}
+                            {(response.is_from_ig_direct || response.source === 'instagram_direct') && (
+                                <Badge
+                                    variant="outline"
+                                    className="h-4 border-pink-500/40 bg-pink-500/10 px-1.5 py-0 text-[10px] text-pink-700 dark:text-pink-300"
+                                >
+                                    Dibalas langsung dari Instagram
+                                </Badge>
+                            )}
+                            {response.ig_deleted_at && (
+                                <Badge
+                                    variant="outline"
+                                    className="h-4 border-red-500/40 bg-red-500/10 px-1.5 py-0 text-[10px] text-red-700 dark:text-red-300"
+                                >
+                                    Dihapus di Instagram
+                                </Badge>
+                            )}
+                            {response.is_other_ticket && response.target_username && (
+                                <span className="text-muted-foreground inline-flex items-center gap-1 text-[10px]">
+                                    untuk @{response.target_username}
+                                    {response.target_ticket_number && response.target_ticket_url ? (
+                                        <a href={response.target_ticket_url} className="text-primary underline hover:opacity-80">
+                                            (tiket {response.target_ticket_number})
+                                        </a>
+                                    ) : null}
+                                </span>
+                            )}
                         </>
                     )}
                 </div>
@@ -212,14 +246,16 @@ export function TicketResponseItem({
                 <div className={cn('flex w-full items-end gap-2', isReporter ? 'justify-end' : 'justify-start', 'flex-wrap sm:flex-nowrap')}>
                     <div
                         className={cn(
-                            'w-fit max-w-full rounded-2xl px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap',
+                            'w-fit max-w-full rounded-2xl px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap [overflow-wrap:anywhere]',
                             isSystem
                                 ? 'bg-muted text-muted-foreground border border-dashed italic'
                                 : isInternal
-                                  ? 'text-foreground rounded-tl-sm border border-dashed border-amber-500/50 bg-amber-500/10 dark:bg-amber-500/15 dark:text-amber-100'
+                                  ? 'text-foreground max-h-60 overflow-y-auto rounded-tl-sm border border-dashed border-amber-500/50 bg-amber-500/10 dark:bg-amber-500/15 dark:text-amber-100'
                                   : isReporter
                                     ? 'bg-secondary text-secondary-foreground rounded-tr-sm'
-                                    : 'bg-primary text-primary-foreground rounded-tl-sm shadow-sm',
+                                    : response.is_other_ticket
+                                      ? 'bg-primary/70 text-primary-foreground rounded-tl-sm opacity-80 shadow-sm'
+                                      : 'bg-primary text-primary-foreground rounded-tl-sm shadow-sm',
                         )}
                     >
                         {displayMessage}

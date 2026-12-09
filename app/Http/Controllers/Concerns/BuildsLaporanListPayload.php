@@ -32,6 +32,7 @@ trait BuildsLaporanListPayload
             'is_read' => $ticket->is_read,
             'source_app' => $ticket->source_app,
             'channel' => $ticket->channel?->name ?? '-',
+            'thread_ticket_count' => $this->resolveThreadTicketCount($ticket),
             'created_at' => $ticket->created_at->toIso8601String(),
             'last_responded_by' => $ticket->relationLoaded('lastResponse')
                 ? $ticket->lastResponse?->user?->name
@@ -73,5 +74,31 @@ trait BuildsLaporanListPayload
             'created_at' => $ticket->created_at->toIso8601String(),
             'updated_at' => $ticket->updated_at->toIso8601String(),
         ], $this->profanityTicketProps($ticket));
+    }
+
+    private function resolveThreadTicketCount(Ticket $ticket): int
+    {
+        if ($ticket->source_app !== 'social_instagram') {
+            return 1;
+        }
+
+        if ($ticket->instagram_thread_id !== null) {
+            return Ticket::query()
+                ->where('instagram_thread_id', $ticket->instagram_thread_id)
+                ->count();
+        }
+
+        $rootId = $ticket->instagramRootId();
+        if ($rootId === null) {
+            return 1;
+        }
+
+        return Ticket::query()
+            ->where('source_app', 'social_instagram')
+            ->where(function ($q) use ($rootId): void {
+                $q->where('ig_root_comment_id', $rootId)
+                    ->orWhere('ig_comment_id', $rootId);
+            })
+            ->count();
     }
 }

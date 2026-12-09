@@ -90,6 +90,9 @@ class CompletedReportsController extends Controller
             $tickets = $fetchTickets();
         }
 
+        // Pastikan path pagination selalu mengikuti route aktif (operator vs admin).
+        $tickets->withPath($request->url());
+
         $fetchCounts = function () use ($filter, $isSemuaWaktu, $fromInput, $toInput, $searchQueryClosure): array {
             $countBaseQuery = Ticket::query()
                 ->whereIn('status', self::COMPLETED_STATUSES)

@@ -75,15 +75,20 @@ export function TicketClaimButton({ ticketId, disabled = false, compact = false 
                 </Button>
             </AlertDialogTrigger>
 
-            <AlertDialogContent>
-                <AlertDialogHeader>
-                    <AlertDialogTitle>Ambil tiket ini?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                        Anda akan menjadi PIC laporan ini dan laporan akan muncul di Laporan Saya. Selama belum diambil operator lain, tiket tetap
-                        terbuka.
-                    </AlertDialogDescription>
+            <AlertDialogContent className="w-[calc(100%-2rem)] max-w-md">
+                <AlertDialogHeader className="text-left">
+                    <AlertDialogTitle className="flex items-center gap-2 text-left text-lg leading-snug">
+                        <Hand className="text-primary size-5 shrink-0" />
+                        <span>Ambil tiket ini?</span>
+                    </AlertDialogTitle>
                 </AlertDialogHeader>
-                <AlertDialogFooter>
+
+                <AlertDialogDescription className="text-left leading-relaxed">
+                    Anda akan menjadi PIC laporan ini dan laporan akan muncul di Laporan Saya. Selama belum diambil operator lain, tiket tetap
+                    terbuka.
+                </AlertDialogDescription>
+
+                <AlertDialogFooter className="gap-2 pt-2 sm:gap-2">
                     <AlertDialogCancel disabled={processing}>Batal</AlertDialogCancel>
                     <AlertDialogAction
                         disabled={processing}

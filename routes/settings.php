@@ -81,6 +81,14 @@ Route::middleware(['auth', 'role:admin'])->group(function () {
     Route::post('settings/comment-classifier/import', [CommentClassifierController::class, 'import'])->name('settings.comment-classifier.import')
         ->middleware('throttle:30,1');
     Route::get('settings/comment-classifier/import/status', [CommentClassifierController::class, 'importStatus'])->name('settings.comment-classifier.import-status');
+    Route::get('settings/comment-classifier/import/summary', [CommentClassifierController::class, 'importSummary'])->name('settings.comment-classifier.import-summary');
+    Route::get('settings/comment-classifier/import/history', [CommentClassifierController::class, 'importHistory'])->name('settings.comment-classifier.import-history');
+    Route::post('settings/comment-classifier/import/{run}/cancel', [CommentClassifierController::class, 'cancelImport'])
+        ->name('settings.comment-classifier.import-cancel')
+        ->middleware('throttle:30,1');
+    Route::post('settings/comment-classifier/import/{run}/resume', [CommentClassifierController::class, 'resumeImport'])
+        ->name('settings.comment-classifier.import-resume')
+        ->middleware('throttle:30,1');
     // Alias nama rute
     Route::get('settings/comment-classification', [CommentClassifierController::class, 'index'])->name('settings.comment-classification.index');
     Route::post('settings/comment-classification', [CommentClassifierController::class, 'update'])->name('settings.comment-classification.update')->middleware('throttle:30,1');

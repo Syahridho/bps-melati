@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Models\CommentImportRun;
 use App\Models\User;
 use App\Services\Social\SocialCommentImporter;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Str;
@@ -13,7 +14,7 @@ class RunSocialImportJob implements ShouldQueue
 {
     use Queueable;
 
-    public int $tries = 1;
+    public int $tries = 3;
 
     public int $timeout = CommentImportRun::LOCK_TIMEOUT_SECONDS;
 
@@ -26,7 +27,17 @@ class RunSocialImportJob implements ShouldQueue
     {
         $user = $this->userId !== null ? User::find($this->userId) : null;
 
-        $importer->runPlatform($this->platform, $user);
+        try {
+            $importer->runPlatform($this->platform, $user);
+        } catch (LockTimeoutException $e) {
+            if ($this->attempts() < $this->tries) {
+                $this->release(10);
+
+                return;
+            }
+
+            throw $e;
+        }
     }
 
     public function failed(\Throwable $e): void

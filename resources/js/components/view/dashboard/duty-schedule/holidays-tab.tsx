@@ -15,8 +15,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { HolidayImportModal } from '@/components/view/dashboard/duty-schedule/holiday-import-modal';
 import { type HolidayItem } from '@/types/duty-schedule';
-import { Plus, Trash2 } from 'lucide-react';
+import { router } from '@inertiajs/react';
+import { FileSpreadsheet, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 interface HolidaysTabProps {
@@ -43,6 +45,7 @@ export default function HolidaysTab({ holidays, holidayYear, holidayTypes, proce
     const [name, setName] = useState('');
     const [type, setType] = useState('nasional');
     const [deleteTarget, setDeleteTarget] = useState<HolidayItem | null>(null);
+    const [importOpen, setImportOpen] = useState(false);
 
     const years = [holidayYear - 1, holidayYear, holidayYear + 1];
 
@@ -56,11 +59,18 @@ export default function HolidaysTab({ holidays, holidayYear, holidayTypes, proce
     return (
         <div className="space-y-4">
             <Card>
-                <CardHeader className="pb-3">
-                    <CardTitle className="text-base">Tambah Hari Libur</CardTitle>
-                    <p className="text-muted-foreground text-xs">
-                        Isi dari SKB 3 Menteri atau kebijakan cuti bersama instansi. Tanggal yang sudah ada jadwal akan ditandai konflik, bukan dihapus.
-                    </p>
+                <CardHeader className="flex-row items-start justify-between gap-2 pb-3">
+                    <div className="space-y-1">
+                        <CardTitle className="text-base">Tambah Hari Libur</CardTitle>
+                        <p className="text-muted-foreground text-xs">
+                            Isi dari SKB 3 Menteri atau kebijakan cuti bersama instansi. Tanggal yang sudah ada jadwal akan ditandai konflik, bukan
+                            dihapus.
+                        </p>
+                    </div>
+                    <Button type="button" variant="outline" size="sm" onClick={() => setImportOpen(true)} className="shrink-0 gap-1.5">
+                        <FileSpreadsheet className="size-4" />
+                        Import Excel
+                    </Button>
                 </CardHeader>
                 <CardContent>
                     <form onSubmit={submit} className="grid gap-3 sm:grid-cols-[1fr_2fr_1fr_auto] sm:items-end">
@@ -182,6 +192,13 @@ export default function HolidaysTab({ holidays, holidayYear, holidayTypes, proce
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
+
+            <HolidayImportModal
+                open={importOpen}
+                onOpenChange={setImportOpen}
+                holidayTypes={holidayTypes}
+                onImported={() => router.reload({ only: ['holidays', 'week'] })}
+            />
         </div>
     );
 }

@@ -17,6 +17,7 @@ export type FilterTab =
     | 'respon_substantif'
     | 'berkadar_pengawasan'
     | 'ditandai'
+    | 'internal_unsent'
     | 'tanpa_pic'
     | 'tanpa_pic_kosong';
 
@@ -30,14 +31,27 @@ export interface Attachment {
 
 export interface TicketResponseItem {
     id: number;
+    ticket_id?: number;
+    is_other_ticket?: boolean;
+    target_username?: string | null;
+    target_ticket_number?: string | null;
+    target_ticket_url?: string | null;
     type: ResponseType | string;
     message: string;
     message_original?: string | null;
     user_name: string;
     is_reporter?: boolean;
+    is_other_party?: boolean;
+    ig_username?: string | null;
     is_system?: boolean;
     is_internal?: boolean;
+    source?: string | null;
+    is_from_ig_direct?: boolean;
+    ig_deleted_at?: string | null;
     source_response_id?: number | null;
+    reply_to_id?: number | null;
+    reply_to_ticket_id?: number | null;
+    reply_to?: ReplyQuoteInfo | null;
     source_flagged?: boolean;
     delivered_at?: string | null;
     delivered_by?: string | null;
@@ -54,6 +68,7 @@ export interface TicketResponseItem {
     email_sent_at?: string | null;
     email_failed_at?: string | null;
     email_error?: string | null;
+    delivery_state?: 'pending' | 'sent';
     social_delivery?: {
         id: number;
         platform: 'instagram' | 'facebook' | 'youtube' | string;
@@ -149,7 +164,7 @@ export interface InboxChangedEvent {
 
 /** Banner konflik yang dikirim server lewat flash saat balasan ditolak (409). */
 export interface ReplyConflict {
-    code: 'already_responded' | 'already_completed';
+    code: 'already_responded' | 'already_completed' | 'duplicate_social_reply';
     message: string;
     responded_by?: string | null;
     responded_at?: string | null;
@@ -175,6 +190,7 @@ export interface InboxTicketItem {
     is_read: boolean;
     source_app: string;
     channel: string;
+    thread_ticket_count?: number;
     created_at: string;
     last_responded_by: string | null;
     assigned_to?: number | null;
@@ -207,6 +223,7 @@ export interface IncomingReportsProps extends SharedData {
         respon_substantif: number;
         berkadar_pengawasan: number;
         ditandai: number;
+        internal_unsent?: number;
         tanpa_pic: number;
         tanpa_pic_kosong: number;
     };
@@ -290,6 +307,55 @@ export interface ReplyDeliveryInfo {
     reason?: string | null;
 }
 
+export interface ReplyQuoteInfo {
+    kind: 'ticket' | 'response';
+    id: number;
+    author_name: string;
+    excerpt: string;
+    anchor_id: string;
+}
+
+export interface InstagramThreadBubble {
+    id: number;
+    ticket_number: string;
+    comment_id: string | null;
+    parent_id: string | null;
+    username: string | null;
+    content: string;
+    created_at: string | null;
+    is_own: boolean;
+    is_current: boolean;
+    is_current_reporter?: boolean;
+    is_other_party?: boolean;
+    target_username?: string | null;
+    target_ticket_number?: string | null;
+    target_ticket_url?: string | null;
+    ig_deleted_at?: string | null;
+    reply_to?: ReplyQuoteInfo | null;
+}
+
+export interface RelatedThreadTicket {
+    id: number;
+    ticket_number: string;
+    reporter_name: string | null;
+    username: string | null;
+    status: string;
+    url: string;
+}
+
+export interface InstagramThread {
+    media_id: string | null;
+    own_username: string | null;
+    max_extra_tags: number;
+    bubbles: InstagramThreadBubble[];
+    related_tickets?: RelatedThreadTicket[];
+    last_official_reply?: {
+        author: string;
+        message_excerpt: string;
+        sent_at: string | null;
+    } | null;
+}
+
 export interface ShowProps extends SharedData {
     ticket: TicketDetail;
     can?: {
@@ -299,6 +365,7 @@ export interface ShowProps extends SharedData {
         claim?: boolean;
         reassign?: boolean;
         view_assignment_history?: boolean;
+        filter_delivery?: boolean;
     };
     assignableOperators?: AssignableOperator[];
     assignmentLogs?: AssignmentLogItem[];
@@ -309,6 +376,7 @@ export interface ShowProps extends SharedData {
     claim_block_reason?: string | null;
     replyDelivery?: ReplyDeliveryInfo;
     youtubeConnected?: boolean | null;
+    instagramThread?: InstagramThread | null;
     from?: 'input-data' | 'incoming-reports' | 'my-reports';
     flash: {
         success?: string;

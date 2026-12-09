@@ -25,13 +25,18 @@ use App\Http\Controllers\Dashboard\Recap\PeriodicRecapController;
 use App\Http\Controllers\Dashboard\SocialSyncController;
 use App\Http\Controllers\Dashboard\TicketAssignmentController;
 use App\Http\Controllers\LeaveRequestAttachmentController;
+use App\Http\Controllers\LegalPageController;
 use App\Http\Controllers\PushSubscriptionController;
+use App\Http\Controllers\Settings\MetaConnectionController;
 use App\Http\Controllers\TicketController;
 use App\Http\Controllers\WelcomeController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', WelcomeController::class)->name('home');
+Route::get('/privacy-policy', LegalPageController::class)->defaults('slug', 'privacy-policy')->name('legal.privacy');
+Route::get('/terms', LegalPageController::class)->defaults('slug', 'terms')->name('legal.terms');
+Route::get('/data-deletion', LegalPageController::class)->defaults('slug', 'data-deletion')->name('legal.data-deletion');
 Route::get('/unduh/android', AndroidDownloadController::class)->middleware('throttle:30,1')->name('android.download');
 
 Route::post('/tickets', [TicketController::class, 'store'])->middleware('throttle:ticket-store')->name('tickets.store');
@@ -121,6 +126,8 @@ Route::middleware(['auth'])->group(function () {
             ->name('incoming-reports.responses.resend-social');
         Route::post('incoming-reports/{ticket}/responses/{response}/deliver-internal', [TicketResponseController::class, 'deliverInternal'])
             ->name('incoming-reports.responses.deliver-internal');
+        Route::post('incoming-reports/{ticket}/sync-thread', [IncomingReportsController::class, 'syncThread'])
+            ->name('incoming-reports.sync-thread');
         Route::patch('incoming-reports/{ticketNumber}/pengawasan', [TicketPengawasanController::class, 'update'])->name('incoming-reports.pengawasan')->where('ticketNumber', '.*');
         Route::patch('incoming-reports/{ticketNumber}/tandai', [TicketFlagController::class, 'update'])->middleware('throttle:60,1')->name('incoming-reports.tandai')->where('ticketNumber', '.*');
         Route::patch('completed-reports/{ticketNumber}/tandai', [TicketFlagController::class, 'update'])->middleware('throttle:60,1')->name('completed-reports.tandai')->where('ticketNumber', '.*');
@@ -151,7 +158,11 @@ Route::middleware(['auth'])->group(function () {
             ->name('integrations.youtube.callback');
         Route::delete('integrations/youtube', [YouTubeOAuthController::class, 'destroy'])
             ->name('integrations.youtube.destroy');
+        Route::post('integrations/meta/test', [MetaConnectionController::class, 'test'])
+            ->name('integrations.meta.test');
         Route::post('duty-schedules', [DutyScheduleController::class, 'assign'])->name('duty-schedules.assign');
+        Route::post('duty-schedules/copy-week', [DutyScheduleController::class, 'copyWeek'])->name('duty-schedules.copy-week');
+        Route::post('duty-schedules/emergency-override', [DutyScheduleController::class, 'emergencyOverride'])->name('duty-schedules.emergency-override');
         Route::delete('duty-schedules/{date}', [DutyScheduleController::class, 'destroy'])
             ->where('date', '\d{4}-\d{2}-\d{2}')
             ->name('duty-schedules.destroy');
@@ -160,6 +171,9 @@ Route::middleware(['auth'])->group(function () {
         Route::patch('leave-requests/{leaveRequest}/reject', [DutyScheduleController::class, 'reject'])
             ->name('leave-requests.reject');
         Route::post('holidays', [DutyScheduleController::class, 'storeHoliday'])->name('holidays.store');
+        Route::get('holidays/template', [DutyScheduleController::class, 'downloadHolidayTemplate'])->name('holidays.template');
+        Route::post('holidays/import/preview', [DutyScheduleController::class, 'previewHolidayImport'])->name('holidays.import.preview');
+        Route::post('holidays/import', [DutyScheduleController::class, 'confirmHolidayImport'])->name('holidays.import');
         Route::put('holidays/{holiday}', [DutyScheduleController::class, 'updateHoliday'])->name('holidays.update');
         Route::delete('holidays/{holiday}', [DutyScheduleController::class, 'destroyHoliday'])->name('holidays.destroy');
     });
@@ -181,6 +195,8 @@ Route::middleware(['auth'])->group(function () {
             ->name('incoming-reports.responses.resend-social');
         Route::post('incoming-reports/{ticket}/responses/{response}/deliver-internal', [TicketResponseController::class, 'deliverInternal'])
             ->name('incoming-reports.responses.deliver-internal');
+        Route::post('incoming-reports/{ticket}/sync-thread', [IncomingReportsController::class, 'syncThread'])
+            ->name('incoming-reports.sync-thread');
     });
 
     Route::middleware('role:operator')->prefix('dashboard/operator')->name('dashboard.operator.')->group(function () {

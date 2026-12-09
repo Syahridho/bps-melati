@@ -1,4 +1,5 @@
 import InputError from '@/components/atoms/input-error';
+import { MetaConnectionCard } from '@/components/organisms/settings/meta-connection-card';
 import { SocialImportCard } from '@/components/organisms/settings/social-import-card';
 import { YouTubeConnectionCard } from '@/components/organisms/settings/youtube-connection-card';
 import { Button } from '@/components/ui/button';
@@ -9,8 +10,16 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import AppLayout from '@/layouts/app-layout';
 import SettingsLayout from '@/layouts/settings/layout';
-import { type BreadcrumbItem } from '@/types';
-import { type SocialImportStatusMap, type YouTubeConnectionSummary } from '@/types/settings';
+import {
+    type BreadcrumbItem,
+} from '@/types';
+import {
+    type MetaConnectionSummary,
+    type SocialBackfillConfig,
+    type SocialImportAggregateSummary,
+    type SocialImportStatusMap,
+    type YouTubeConnectionSummary,
+} from '@/types/settings';
 import type { FormDataConvertible } from '@inertiajs/core';
 import { Head, router, usePage } from '@inertiajs/react';
 import { LoaderCircle } from 'lucide-react';
@@ -46,12 +55,18 @@ export default function CommentClassifierSettingsView() {
         rules: rawRules,
         errors,
         importStatuses,
+        importSummary,
+        backfillConfig,
         youtubeConnection,
+        metaConnection,
     } = usePage<{
         rules?: CommentClassifierRules;
         errors?: Record<string, string>;
         importStatuses?: Partial<SocialImportStatusMap> | null;
+        importSummary?: SocialImportAggregateSummary | null;
+        backfillConfig?: SocialBackfillConfig | null;
         youtubeConnection?: YouTubeConnectionSummary | null;
+        metaConnection?: MetaConnectionSummary | null;
     }>().props;
     const rules = rawRules;
     const [minLength, setMinLength] = useState(rules?.min_length ?? 10);
@@ -225,7 +240,12 @@ export default function CommentClassifierSettingsView() {
             <SettingsLayout title="Klasifikasi Komentar" description="Atur kata kunci klasifikasi komentar media sosial.">
                 <div className="space-y-6">
                     <YouTubeConnectionCard connection={youtubeConnection} oauthError={errors?.youtube_oauth} />
-                    <SocialImportCard initialStatuses={importStatuses} />
+                    <MetaConnectionCard connection={metaConnection} />
+                    <SocialImportCard
+                        initialStatuses={importStatuses}
+                        initialSummary={importSummary}
+                        backfillConfig={backfillConfig}
+                    />
                     <Card>
                         <CardHeader>
                             <CardTitle className="text-lg font-semibold">Aturan</CardTitle>

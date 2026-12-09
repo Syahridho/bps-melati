@@ -3,9 +3,13 @@
 namespace App\Http\Requests;
 
 use App\Models\Ticket;
+use App\Models\TicketResponse;
+use App\Rules\MeaningfulPublicReplyText;
 use App\Rules\NotRepeatedText;
 use App\Rules\NotSystemUiText;
+use App\Rules\SafeSocialReplyText;
 use App\Services\ReplyDeliveryPolicy;
+use App\Services\Social\InstagramReplyTargetResolver;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -32,12 +36,37 @@ class StoreTicketResponseRequest extends FormRequest
     protected function prepareForValidation(): void
     {
         if ($this->has('response_message') && is_string($this->input('response_message'))) {
-            $cleaned = strip_tags($this->input('response_message'));
-            $cleaned = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $cleaned) ?? '';
+            $cleaned = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $this->input('response_message')) ?? '';
 
             $this->merge([
                 'response_message' => trim($cleaned),
             ]);
+        }
+
+        // Terima ID tiket (UI) maupun ID komentar Instagram (API/tes), lalu
+        // normalisasi ke ID tiket bubble. Server tetap memvalidasi thread.
+        $rawReplyTo = $this->input('reply_to_comment_id');
+        if ($rawReplyTo !== null && $rawReplyTo !== '') {
+            $routeTicket = $this->route('ticket');
+            $candidate = is_numeric($rawReplyTo) ? Ticket::find((int) $rawReplyTo) : null;
+
+            if ($routeTicket instanceof Ticket) {
+                $sameThread = $candidate !== null
+                    && $candidate->socialPlatform() === 'instagram'
+                    && (string) $candidate->instagramRootId() === (string) $routeTicket->instagramRootId();
+
+                if (! $sameThread) {
+                    $candidate = Ticket::query()
+                        ->where('source_app', 'social_instagram')
+                        ->where('ig_comment_id', (string) $rawReplyTo)
+                        ->where('external_parent_id', $routeTicket->external_parent_id)
+                        ->first();
+                }
+            }
+
+            if ($candidate instanceof Ticket) {
+                $this->merge(['reply_to_comment_id' => $candidate->id]);
+            }
         }
     }
 
@@ -46,9 +75,29 @@ class StoreTicketResponseRequest extends FormRequest
      */
     public function rules(): array
     {
+        $ticket = $this->route('ticket');
+        $platform = $ticket instanceof Ticket ? $ticket->socialPlatform() : null;
+        $isPublic = $this->isPublicSocialReply($ticket);
+        [$primaryTag, $extraTags] = $this->replyTags($ticket);
+
         return [
             'response_type' => ['required', 'in:respon_awal,respon_substantif'],
-            'response_message' => ['required', 'string', 'min:10', 'max:5000', new NotRepeatedText, new NotSystemUiText],
+            'response_message' => array_values(array_filter([
+                'required',
+                'string',
+                'min:10',
+                $isPublic ? 'max:2200' : 'max:5000',
+                new NotRepeatedText,
+                new NotSystemUiText,
+                ($isPublic && $platform !== null) ? new MeaningfulPublicReplyText : null,
+                new SafeSocialReplyText($platform, $isPublic, $primaryTag, $extraTags),
+            ])),
+            'reply_to_comment_id' => ['nullable', 'integer'],
+            'reply_to_id' => ['nullable', 'integer'],
+            'force_internal' => ['nullable', 'boolean'],
+            'confirm_duplicate' => ['nullable', 'boolean'],
+            'extra_tags' => ['nullable', 'array', 'max:'.max(0, (int) config('social_reply.instagram.max_extra_tags', 3))],
+            'extra_tags.*' => ['string', 'max:100'],
             'response_attachments' => ['nullable', 'array', 'max:3'],
             'response_attachments.*' => [
                 'file',
@@ -63,6 +112,121 @@ class StoreTicketResponseRequest extends FormRequest
             // Opsional: kirim balasan ke media sosial asal tiket (default true untuk tiket sosmed).
             'send_to_social' => ['nullable', 'boolean'],
         ];
+    }
+
+    /**
+     * Validasi silang: bubble yang dibalas harus berada di thread/media yang sama.
+     * Username/ID tujuan tidak pernah diterima dari klien.
+     *
+     * @return list<callable>
+     */
+    public function after(): array
+    {
+        return [
+            function ($validator): void {
+                $ticket = $this->route('ticket');
+                if (! $ticket instanceof Ticket) {
+                    return;
+                }
+
+                $replyToResponseId = $this->input('reply_to_id');
+                if ($replyToResponseId !== null && $replyToResponseId !== '') {
+                    $targetResponse = is_numeric($replyToResponseId) ? TicketResponse::find((int) $replyToResponseId) : null;
+                    if ($targetResponse === null || (int) $targetResponse->ticket_id !== (int) $ticket->id) {
+                        $validator->errors()->add('reply_to_id', 'Tanggapan yang dibalas tidak ditemukan pada laporan ini.');
+
+                        return;
+                    }
+                }
+
+                if ($ticket->socialPlatform() !== 'instagram') {
+                    return;
+                }
+
+                $replyToId = $this->input('reply_to_comment_id');
+                if ($replyToId !== null && $replyToId !== '' && ! is_numeric($replyToId)) {
+                    $validator->errors()->add('reply_to_comment_id', 'Bubble yang dibalas tidak valid.');
+
+                    return;
+                }
+
+                $replyTo = $replyToId ? Ticket::find((int) $replyToId) : $ticket;
+                if ($replyTo === null
+                    || $replyTo->socialPlatform() !== 'instagram'
+                    || (string) $replyTo->instagramRootId() !== (string) $ticket->instagramRootId()) {
+                    $validator->errors()->add('reply_to_comment_id', 'Bubble yang dibalas tidak berada di thread yang sama.');
+
+                    return;
+                }
+
+                $extra = $this->input('extra_tags', []);
+                if (! is_array($extra) || $extra === []) {
+                    return;
+                }
+
+                $allowed = app(InstagramReplyTargetResolver::class)->threadUsernames($replyTo);
+                foreach ($extra as $tag) {
+                    $normalized = ltrim(mb_strtolower(trim((string) $tag)), '@');
+                    if ($normalized === '' || ! in_array($normalized, $allowed, true)) {
+                        $validator->errors()->add('extra_tags', 'Tag tambahan harus username yang ada di thread ini.');
+
+                        return;
+                    }
+                }
+            },
+        ];
+    }
+
+    private function isPublicSocialReply(?Ticket $ticket): bool
+    {
+        if (! $ticket instanceof Ticket || $ticket->socialPlatform() === null) {
+            return false;
+        }
+
+        // Default pengiriman sosial aktif; keputusan akhir tetap di policy.
+        if ($this->boolean('force_internal')) {
+            return false;
+        }
+
+        if ($this->has('send_to_social') && ! $this->boolean('send_to_social')) {
+            return false;
+        }
+
+        $user = $this->user();
+        if ($user === null) {
+            return false;
+        }
+
+        return app(ReplyDeliveryPolicy::class)->decide($user, $ticket) === ReplyDeliveryPolicy::DELIVER;
+    }
+
+    /**
+     * @return array{0: string|null, 1: list<string>}
+     */
+    private function replyTags(?Ticket $ticket): array
+    {
+        if (! $ticket instanceof Ticket || $ticket->socialPlatform() !== 'instagram') {
+            return [null, []];
+        }
+
+        $replyToId = $this->input('reply_to_comment_id');
+        $bubble = $replyToId ? Ticket::find((int) $replyToId) : $ticket;
+        if (! $bubble instanceof Ticket) {
+            return [null, []];
+        }
+
+        $resolver = app(InstagramReplyTargetResolver::class);
+        $username = $bubble->instagramUsername();
+        $primaryTag = $username !== null && ! $resolver->isOwnAccount($username) ? $username : null;
+        $extra = is_array($this->input('extra_tags')) ? $this->input('extra_tags') : [];
+
+        return [
+            $primaryTag,
+            $resolver->normalizeExtraTags($bubble, $extra),
+        ];
+
+        // Catatan: validasi tidak memanggil Graph API. Fallback metadata hanya
+        // dilakukan saat job benar-benar akan mengirim.
     }
 
     // Catatan: pengecekan status 'selesai' TIDAK dilakukan di sini. Sumber

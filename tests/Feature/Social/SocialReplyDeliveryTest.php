@@ -358,7 +358,7 @@ test('double submit with the same idempotency key creates one response and one d
     $key = (string) Str::uuid();
     $payload = [
         'response_type' => 'respon_awal',
-        'response_message' => 'incoming-reports/I-1400/122026/XU1306 pages_manage_engagement',
+        'response_message' => 'Terima kasih, pertanyaan Anda sudah kami catat.',
         'idempotency_key' => $key,
         'send_to_social' => true,
     ];

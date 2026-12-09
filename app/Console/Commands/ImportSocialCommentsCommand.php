@@ -2,13 +2,13 @@
 
 namespace App\Console\Commands;
 
-use App\Jobs\ImportSocialComments;
 use App\Models\Channel;
 use App\Models\Setting;
 use App\Models\Ticket;
 use App\Services\Social\FacebookCommentFetcher;
 use App\Services\Social\InstagramCommentFetcher;
 use App\Services\Social\SocialCommentFetcher;
+use App\Services\Social\SocialCommentImporter;
 use App\Services\Social\YoutubeCommentFetcher;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -83,8 +83,13 @@ class ImportSocialCommentsCommand extends Command
             }
 
             $this->info("Mengambil impor {$platform}...");
-            ImportSocialComments::dispatchSync($platform);
-            $this->info("Impor {$platform} selesai.");
+            $run = app(SocialCommentImporter::class)->runPlatform($platform, null, 'schedule');
+            if ($run->status === 'failed') {
+                $this->error("Impor {$platform} gagal: {$run->error_message}");
+
+                return self::FAILURE;
+            }
+            $this->info("Impor {$platform} selesai (diambil: {$run->fetched}, baru: {$run->created}).");
         }
 
         return self::SUCCESS;

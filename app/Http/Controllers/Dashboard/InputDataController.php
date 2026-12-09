@@ -106,6 +106,7 @@ class InputDataController extends Controller
             ->orderByDesc('created_at')
             ->paginate($filter->perPage)
             ->withQueryString()
+            ->withPath($request->url())
             ->through(fn (Ticket $ticket) => array_merge([
                 'id' => $ticket->id,
                 'ticket_number' => $ticket->ticket_number,

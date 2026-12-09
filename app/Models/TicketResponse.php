@@ -12,7 +12,15 @@ class TicketResponse extends Model
 {
     protected $fillable = [
         'ticket_id',
+        'instagram_thread_id',
         'source_response_id',
+        'reply_to_id',
+        'reply_to_ticket_id',
+        'ig_comment_id',
+        'ig_parent_comment_id',
+        'ig_username',
+        'source',
+        'ig_deleted_at',
         'user_id',
         'type',
         'is_internal',
@@ -37,6 +45,7 @@ class TicketResponse extends Model
             'email_sent_at' => 'datetime',
             'email_failed_at' => 'datetime',
             'email_bounced_at' => 'datetime',
+            'ig_deleted_at' => 'datetime',
         ];
     }
 
@@ -53,6 +62,11 @@ class TicketResponse extends Model
         return $this->belongsTo(Ticket::class);
     }
 
+    public function instagramThread(): BelongsTo
+    {
+        return $this->belongsTo(InstagramThread::class, 'instagram_thread_id');
+    }
+
     public function sourceResponse(): BelongsTo
     {
         return $this->belongsTo(self::class, 'source_response_id');
@@ -61,6 +75,16 @@ class TicketResponse extends Model
     public function deliveredResponse(): HasOne
     {
         return $this->hasOne(self::class, 'source_response_id');
+    }
+
+    public function replyTo(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'reply_to_id');
+    }
+
+    public function replyToTicket(): BelongsTo
+    {
+        return $this->belongsTo(Ticket::class, 'reply_to_ticket_id');
     }
 
     public function user(): BelongsTo

@@ -12,6 +12,8 @@ use App\Models\User;
 use App\Services\AssignmentModeService;
 use App\Services\ReplyDeliveryPolicy;
 use App\Services\Social\DeliveryStatus;
+use App\Services\Social\InstagramThreadService;
+use App\Services\Social\InstagramThreadSyncService;
 use App\Services\Social\YouTubeOAuthService;
 use App\Services\TicketCacheInvalidator;
 use App\Support\ChannelFilter;
@@ -37,7 +39,7 @@ class IncomingReportsController extends Controller
         $filter = new LaporanFilter($request, 'semua', 10);
 
         // Whitelist filter
-        $allowedFilters = ['semua', 'belum_dibaca', 'pengaduan', 'aspirasi', 'permintaan', 'permintaan_informasi', 'respon_awal', 'respon_substantif', 'berkadar_pengawasan', 'ditandai', 'tanpa_pic', 'tanpa_pic_kosong'];
+        $allowedFilters = ['semua', 'belum_dibaca', 'pengaduan', 'aspirasi', 'permintaan', 'permintaan_informasi', 'respon_awal', 'respon_substantif', 'berkadar_pengawasan', 'ditandai', 'internal_unsent', 'tanpa_pic', 'tanpa_pic_kosong'];
         if (! in_array($filter->tab, $allowedFilters, true)) {
             $filter->tab = 'semua';
         }
@@ -75,13 +77,24 @@ class IncomingReportsController extends Controller
 
         // Filter tanggapan bermasalah tidak di-cache agar daftar normal tidak
         // ikut terfilter pada permintaan berikutnya.
+        $roleKey = $request->user()?->role?->value ?? 'guest';
+
         if ($filter->search === '' && $request->query('delivery') !== 'attention') {
             $isRecent = ($filter->isSemuaWaktu || (Carbon::parse($filter->to)->isToday() || Carbon::parse($filter->to)->isCurrentMonth()));
             $ttl = $isRecent ? 60 : 3600;
-            $tickets = LaporanCache::remember('incoming-reports', 'list', $filter->toCacheParams(), $ttl, $fetchTickets);
+            $tickets = LaporanCache::remember(
+                'incoming-reports',
+                'list',
+                [...$filter->toCacheParams(), 'role' => $roleKey],
+                $ttl,
+                $fetchTickets,
+            );
         } else {
             $tickets = $fetchTickets();
         }
+
+        // Pastikan path pagination selalu mengikuti route aktif (operator vs admin).
+        $tickets->withPath($request->url());
 
         // Agregat counts per tab mengikuti rentang tanggal, TIDAK mengikuti search/tab
         $countParams = ['tab_counts', 'from' => $filter->from, 'to' => $filter->to, 'channels' => $filter->channels];
@@ -111,6 +124,7 @@ class IncomingReportsController extends Controller
 
             $tanpaPicCount = (clone $countBaseQuery)->withoutActivePic()->count();
             $tanpaPicKosongCount = (clone $countBaseQuery)->withoutPic()->count();
+            $internalUnsentCount = (clone $countBaseQuery)->withUnsentInternalResponse()->count();
 
             return [
                 'semua' => (int) ($countsData->semua ?? 0),
@@ -124,6 +138,7 @@ class IncomingReportsController extends Controller
                 'respon_substantif' => (int) ($countsData->respon_substantif ?? 0),
                 'berkadar_pengawasan' => (int) ($countsData->berkadar_pengawasan ?? 0),
                 'ditandai' => (int) ($countsData->ditandai ?? 0),
+                'internal_unsent' => $internalUnsentCount,
             ];
         };
 
@@ -144,9 +159,25 @@ class IncomingReportsController extends Controller
      * ticket_number mengandung slash (contoh: L-1400/092026/0001)
      * sehingga dikirim sebagai catch-all parameter dari route.
      */
-    public function show(Request $request, string $ticketNumber): Response
+    public function show(Request $request, string $ticketNumber): Response|RedirectResponse
     {
         $fromMyReports = $request->query('origin') === 'my-reports';
+
+        // Redirect nomor tiket lama yang sudah digabung ke tiket akar (tidak 404).
+        $maybeMerged = Ticket::withTrashed()
+            ->where('ticket_number', $ticketNumber)
+            ->first(['id', 'ticket_number', 'merged_into_id']);
+
+        if ($maybeMerged !== null && $maybeMerged->merged_into_id !== null) {
+            $rootTicket = Ticket::query()->find($maybeMerged->merged_into_id, ['id', 'ticket_number']);
+            if ($rootTicket !== null) {
+                $targetRoutePrefix = ($request->user()?->isAdmin() ?? false) ? 'dashboard.admin' : 'dashboard.operator';
+
+                return redirect()->route("{$targetRoutePrefix}.incoming-reports.show", [
+                    'ticketNumber' => $rootTicket->ticket_number,
+                ]);
+            }
+        }
 
         $ticket = Ticket::with([
             'channel',
@@ -176,6 +207,15 @@ class IncomingReportsController extends Controller
         $user = $request->user();
         $isAdmin = $user?->isAdmin() ?? false;
 
+        $originParam = $request->query('origin');
+        $resolvedFrom = match (true) {
+            $originParam === 'my-reports' && ! $isAdmin => 'my-reports',
+            $originParam === 'completed' => 'completed-reports',
+            $originParam === 'incoming' || $originParam === 'incoming-reports' => 'incoming-reports',
+            ! $isAdmin && $user !== null && (int) $ticket->assigned_to === (int) $user->id && $ticket->status !== 'selesai' => 'my-reports',
+            default => 'incoming-reports',
+        };
+
         $replyDelivery = $user
             ? app(ReplyDeliveryPolicy::class)->propsFor($user, $ticket)
             : ['mode' => 'disabled', 'on_duty_name' => null, 'reason' => null];
@@ -184,9 +224,19 @@ class IncomingReportsController extends Controller
         // operator bertugas hari ini tidak disembunyikan hanya karena bukan PIC.
         $canReply = $replyDelivery['mode'] !== 'disabled';
         $canClaim = $user?->can('claim', $ticket) ?? false;
+        $canFilterDelivery = $user !== null
+            && $user->isOperator()
+            && app(ReplyDeliveryPolicy::class)->isOnDutyToday($user);
+
+        $instagramThreadService = app(InstagramThreadService::class);
+        $routePrefix = $isAdmin ? 'dashboard.admin' : 'dashboard.operator';
+        $instagramThread = $instagramThreadService->forTicket($ticket, $routePrefix);
+        if ($ticket->socialPlatform() === 'instagram') {
+            $ticket->setRelation('responses', $instagramThreadService->threadResponses($ticket));
+        }
 
         return $this->renderPage($request, 'incoming-reports/show/index', [
-            'from' => $fromMyReports ? 'my-reports' : 'incoming-reports',
+            'from' => $resolvedFrom,
             'can' => [
                 'edit' => false,
                 'delete' => false,
@@ -194,6 +244,7 @@ class IncomingReportsController extends Controller
                 'claim' => $canClaim,
                 'reassign' => $isAdmin,
                 'view_assignment_history' => $isAdmin,
+                'filter_delivery' => $canFilterDelivery,
             ],
             'assignableOperators' => $isAdmin
                 ? User::query()->assignable()->get(['id', 'name'])->map(fn (User $operator): array => [
@@ -223,6 +274,7 @@ class IncomingReportsController extends Controller
             'reply_disabled_reason' => $replyDelivery['reason'] ?? null,
             'replyDelivery' => $replyDelivery,
             'youtubeConnected' => $ticket->socialPlatform() === 'youtube' ? app(YouTubeOAuthService::class)->isConnected() : null,
+            'instagramThread' => $instagramThread,
             'ticket' => $this->ticketPayload($ticket),
         ]);
     }
@@ -307,5 +359,49 @@ class IncomingReportsController extends Controller
             ->with('flash', [
                 'success' => 'Laporan berhasil dihapus.',
             ]);
+    }
+
+    /**
+     * Sinkronkan ulang seluruh thread komentar Instagram untuk satu tiket.
+     */
+    public function syncThread(Request $request, Ticket $ticket, InstagramThreadSyncService $syncService): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless(
+            $user !== null && Ticket::query()->visibleTo($user)->whereKey($ticket->id)->exists(),
+            403
+        );
+
+        if ($ticket->socialPlatform() !== 'instagram') {
+            return back()->with('flash', [
+                'error' => 'Sinkronisasi thread hanya tersedia untuk laporan Instagram.',
+            ]);
+        }
+
+        $result = $syncService->syncTicketThread($ticket, $user);
+
+        if ($result['locked']) {
+            return back()->with('flash', [
+                'info' => 'Sinkronisasi thread sedang berjalan, silakan coba sesaat lagi.',
+            ]);
+        }
+
+        if (! $result['ok']) {
+            return back()->with('flash', [
+                'error' => 'Gagal menyinkronkan thread Instagram. Periksa koneksi atau token Instagram.',
+            ]);
+        }
+
+        $added = $result['own_synced'] + $result['other_synced'];
+        $deleted = $result['deleted'];
+        $message = $added > 0
+            ? "Thread Instagram berhasil disinkronkan ({$added} komentar baru)."
+            : ($deleted > 0
+                ? "Thread Instagram berhasil disinkronkan ({$deleted} komentar ditandai dihapus)."
+                : 'Thread Instagram sudah mutakhir.');
+
+        return back()->with('flash', [
+            'success' => $message,
+        ]);
     }
 }

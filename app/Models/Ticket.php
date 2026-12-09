@@ -12,10 +12,11 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Ticket extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     protected $fillable = [
         'ticket_number',
@@ -31,6 +32,14 @@ class Ticket extends Model
         'external_permalink',
         'external_occurred_at',
         'external_author_handle',
+        'media_id',
+        'ig_comment_id',
+        'ig_parent_id',
+        'ig_root_comment_id',
+        'instagram_thread_id',
+        'merged_into_id',
+        'ig_username',
+        'ig_deleted_at',
         'reporter_name',
         'reporter_email',
         'reporter_wa',
@@ -40,6 +49,8 @@ class Ticket extends Model
         'version',
         'is_read',
         'source_app',
+        'is_backfill',
+        'import_run_id',
         'created_by',
         'assigned_to',
         'assigned_at',
@@ -65,6 +76,7 @@ class Ticket extends Model
         return [
             'external_occurred_at' => 'datetime',
             'is_read' => 'boolean',
+            'is_backfill' => 'boolean',
             'is_pengawasan' => 'boolean',
             'completed_at' => 'datetime',
             'assigned_at' => 'datetime',
@@ -76,13 +88,29 @@ class Ticket extends Model
             'flagged_at' => 'datetime',
             'rating' => 'integer',
             'rated_at' => 'datetime',
-            'assigned_at' => 'datetime',
+            'ig_deleted_at' => 'datetime',
+            'import_run_id' => 'integer',
         ];
     }
 
     public function channel(): BelongsTo
     {
         return $this->belongsTo(Channel::class);
+    }
+
+    public function importRun(): BelongsTo
+    {
+        return $this->belongsTo(CommentImportRun::class, 'import_run_id');
+    }
+
+    public function instagramThread(): BelongsTo
+    {
+        return $this->belongsTo(InstagramThread::class, 'instagram_thread_id');
+    }
+
+    public function mergedInto(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'merged_into_id')->withTrashed();
     }
 
     public function creator(): BelongsTo
@@ -360,6 +388,18 @@ class Ticket extends Model
             ->where('source_app', '!=', 'admin');
     }
 
+    /**
+     * Tiket yang memiliki minimal satu catatan internal yang belum dikirim ke pelapor.
+     * Konsisten dengan `TicketResponsePayload::deliveryState()` (`is_internal = true` dan `deliveredResponse === null`).
+     */
+    public function scopeWithUnsentInternalResponse(Builder $query): Builder
+    {
+        return $query->whereHas('responses', function (Builder $responseQuery): void {
+            $responseQuery->where('is_internal', true)
+                ->whereDoesntHave('deliveredResponse');
+        });
+    }
+
     public function scopeApplyTabFilter(Builder $query, string $tab): Builder
     {
         return match ($tab) {
@@ -373,6 +413,7 @@ class Ticket extends Model
             'respon_substantif' => $query->where('status', 'respon_substantif'),
             'berkadar_pengawasan' => $query->where('is_pengawasan', true),
             'ditandai' => $query->where('is_flagged', true),
+            'internal_unsent' => $query->withUnsentInternalResponse(),
             'selesai' => $query->where('status', 'selesai'),
             default => $query,
         };
@@ -426,6 +467,59 @@ class Ticket extends Model
     /**
      * Nama platform media sosial bila tiket berasal dari impor komentar (instagram|facebook|youtube).
      */
+    /**
+     * ID root thread Instagram untuk bubble ini.
+     */
+    public function instagramRootId(): ?string
+    {
+        $root = trim((string) ($this->ig_root_comment_id ?? ''));
+        if ($root !== '') {
+            return $root;
+        }
+
+        $parent = trim((string) ($this->ig_parent_id ?? ''));
+        if ($parent !== '') {
+            return $parent;
+        }
+
+        $comment = trim((string) ($this->ig_comment_id ?? $this->external_id ?? ''));
+
+        return $comment !== '' ? $comment : null;
+    }
+
+    /**
+     * ID media (postingan) asal komentar Instagram.
+     */
+    public function instagramMediaId(): ?string
+    {
+        $media = trim((string) ($this->media_id ?? $this->external_parent_id ?? ''));
+
+        return $media !== '' ? $media : null;
+    }
+
+    /**
+     * ID komentar Instagram yang menjadi tujuan kirim untuk bubble ini:
+     * induk komentar bila balasan, atau komentar itu sendiri untuk top-level.
+     */
+    public function instagramTargetCommentId(): ?string
+    {
+        $parent = trim((string) ($this->ig_parent_id ?? ''));
+        if ($parent !== '') {
+            return $parent;
+        }
+
+        $comment = trim((string) ($this->ig_comment_id ?? $this->external_id ?? ''));
+
+        return $comment !== '' ? $comment : null;
+    }
+
+    public function instagramUsername(): ?string
+    {
+        $username = ltrim(trim((string) ($this->ig_username ?? $this->external_author_handle ?? '')), '@');
+
+        return $username !== '' ? $username : null;
+    }
+
     public function socialPlatform(): ?string
     {
         if (filled($this->source_app) && str_starts_with((string) $this->source_app, 'social_')) {

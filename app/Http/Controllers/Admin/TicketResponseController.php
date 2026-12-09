@@ -16,9 +16,12 @@ use App\Jobs\SendTicketResponseNotification;
 use App\Models\Ticket;
 use App\Models\TicketResponse;
 use App\Models\User;
+use App\Rules\MeaningfulPublicReplyText;
 use App\Services\AuditLogger;
 use App\Services\ReplyDeliveryPolicy;
 use App\Services\Social\DeliveryStatus;
+use App\Services\Social\InstagramDuplicateReplyGuard;
+use App\Services\Social\ReplyTextGuard;
 use App\Support\SystemUiTextDetector;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
@@ -42,7 +45,56 @@ class TicketResponseController extends Controller
         $actor = $request->user();
         abort_unless($actor instanceof User, 403);
 
+        $igLock = null;
+        if ($ticket->socialPlatform() === 'instagram' && ! $request->boolean('force_internal')) {
+            $threadKey = (string) ($ticket->instagramRootId() ?? $ticket->id);
+            $igLock = Cache::lock("ig_thread_send:{$threadKey}", 15);
+            if (! $igLock->get()) {
+                $lockMessage = 'Sedang ada balasan lain yang dikirim ke thread ini. Silakan coba sesaat lagi.';
+                if ($request->expectsJson()) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => $lockMessage,
+                        'data' => ['code' => 'thread_locked'],
+                    ], Response::HTTP_CONFLICT);
+                }
+
+                return back()->withErrors(['response_message' => $lockMessage]);
+            }
+        }
+
         try {
+            if ($igLock !== null && ! $request->boolean('confirm_duplicate')) {
+                $guard = app(InstagramDuplicateReplyGuard::class)->check(
+                    $ticket,
+                    (string) $request->validated('response_message'),
+                    $request->validated('reply_to_comment_id') ? (int) $request->validated('reply_to_comment_id') : null,
+                );
+
+                if ($guard['duplicate']) {
+                    if ($request->expectsJson()) {
+                        return response()->json([
+                            'success' => false,
+                            'message' => $guard['message'],
+                            'data' => [
+                                'code' => 'duplicate_social_reply',
+                                'responded_by' => $guard['official_author'] ?? null,
+                                'responded_at' => $guard['sent_at'] ?? null,
+                            ],
+                        ], Response::HTTP_CONFLICT);
+                    }
+
+                    return back()->withErrors(['response_message' => $guard['message']])->with('flash', [
+                        'conflict' => [
+                            'code' => 'duplicate_social_reply',
+                            'message' => $guard['message'],
+                            'responded_by' => $guard['official_author'] ?? null,
+                            'responded_at' => $guard['sent_at'] ?? null,
+                        ],
+                    ]);
+                }
+            }
+
             $result = $replyToTicket->handle(
                 $ticket,
                 $actor,
@@ -51,6 +103,9 @@ class TicketResponseController extends Controller
                     'message' => $request->validated('response_message'),
                     'idempotency_key' => $request->validated('idempotency_key'),
                     'expected_version' => $request->validated('expected_version'),
+                    'reply_to_id' => $request->validated('reply_to_id'),
+                    'reply_to_ticket_id' => $request->validated('reply_to_comment_id'),
+                    'force_internal' => $request->boolean('force_internal'),
                 ],
                 $request->file('response_attachments', []),
             );
@@ -130,12 +185,21 @@ class TicketResponseController extends Controller
             return back()->withErrors([
                 'response_message' => $clientMessage,
             ]);
+        } finally {
+            $igLock?->release();
         }
 
         // Permintaan kembar: balasan sudah tersimpan, jangan ulangi broadcast/notifikasi.
         if (! $result->replayed) {
             $sendToSocial = $request->has('send_to_social') ? $request->boolean('send_to_social') : true;
-            $replyToTicket->afterCommit($ticket, $response, $actor, $sendToSocial);
+            $replyToTicket->afterCommit(
+                $ticket,
+                $response,
+                $actor,
+                $sendToSocial,
+                $request->validated('reply_to_comment_id') !== null ? (int) $request->validated('reply_to_comment_id') : null,
+                (array) $request->validated('extra_tags', []),
+            );
         }
 
         if ($request->expectsJson()) {
@@ -258,12 +322,34 @@ class TicketResponseController extends Controller
 
         $currentStatus = DeliveryStatus::value($delivery);
 
-        if (in_array($currentStatus, ['sent', 'skipped'], true) || filled($delivery->platform_reply_id)) {
+        if (in_array($currentStatus, ['sent', 'skipped'], true) || $delivery->effectiveReplyId() !== null) {
             return back()->withErrors(['social_delivery' => 'Balasan media sosial ini sudah terkirim.']);
         }
 
         if (! in_array($currentStatus, ['failed', 'stuck'], true)) {
             return back()->withErrors(['social_delivery' => 'Balasan media sosial ini masih diproses. Tunggu sebentar sebelum mengirim ulang.']);
+        }
+
+        if (MeaningfulPublicReplyText::isInvalid((string) $response->message)) {
+            return back()->with('flash', [
+                'error' => MeaningfulPublicReplyText::ERROR_MESSAGE.' Edit atau batalkan tanggapan ini sebelum mengirim ulang.',
+            ])->withErrors([
+                'social_delivery' => MeaningfulPublicReplyText::ERROR_MESSAGE,
+            ]);
+        }
+
+        // Validasi yang sama dengan pengiriman awal: bubble lama yang berisi
+        // path tiket/markup tidak boleh dikirim ulang ke publik.
+        $guardError = app(ReplyTextGuard::class)->error(
+            (string) $response->message,
+            $delivery->platform,
+            true,
+            $delivery->tag_username,
+            (array) ($delivery->extra_tags ?? []),
+        );
+
+        if ($guardError !== null) {
+            return back()->withErrors(['social_delivery' => $guardError]);
         }
 
         $delivery->update([
@@ -272,6 +358,9 @@ class TicketResponseController extends Controller
             'last_attempt_at' => null,
             'last_error_code' => null,
             'last_error_message' => null,
+            'error_code' => null,
+            'error_message' => null,
+            'ig_reply_id' => null,
             'stuck_notified_at' => null,
         ]);
 

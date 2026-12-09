@@ -621,11 +621,37 @@ Cara kerja:
    langsung) tidak diulang otomatis; gunakan tombol **Kirim ulang**. Gangguan
    sementara (rate limit, 5xx, timeout) diulang dengan backoff.
 
+### Thread, auto-tag, dan pengaman teks Instagram
+
+Setiap komentar Instagram (top-level maupun balasan) diimpor menjadi satu tiket
+atau **bubble** dengan `ig_comment_id`, `ig_parent_id`, dan `ig_username`.
+Halaman detail menampilkan seluruh bubble dalam thread dan tombol **Balas** per
+bubble. Server menentukan tujuan kirim dari bubble yang dipilih:
+
+- top-level: kirim ke komentar itu sendiri, tag `@penulis`;
+- balasan: kirim ke `ig_parent_id` (komentar induk), tag `@penulis bubble`;
+- akun sendiri (dicocokkan dengan `META_IG_USERNAME`/`META_IG_USER_ID`) tidak
+  pernah di-tag;
+- maksimal 3 tag tambahan, hanya username yang ada di thread yang sama.
+
+Username/ID tujuan dari klien selalu diabaikan. Teks publik divalidasi di server:
+path/nomor tiket internal, markup prompt, code fence, tag HTML/XML, heading,
+teks kosong, dan balasan lebih dari 1000 karakter (di luar tag) ditolak 422.
+Batas total Instagram 2200 karakter, 30 hashtag, dan 4 URL. Komentar target yang
+sudah dihapus ditandai **Gagal** dan tidak diulang otomatis.
+
+Pengiriman memakai transisi atomik `menunggu -> mengirim` (0 baris berarti job
+berhenti), menyimpan `ig_reply_id`, dan tidak mengirim ulang status `sent`.
+Error 190 tidak di-retry, menandai integrasi Meta `needs_reauth`, dan memunculkan
+banner admin. Status token diperiksa harian oleh `meta:check-token` dan dapat
+diuji dari halaman **Pengaturan > Klasifikasi Komentar** (token hanya tampil 4
+karakter terakhir).
+
 Platform yang didukung:
 
 - **Instagram** — `POST /{comment-id}/replies`. Token memerlukan
   `instagram_basic`, `instagram_manage_comments`, `pages_show_list`, dan
-  `pages_read_engagement`.
+  `pages_read_engagement`/`pages_manage_engagement`.
 - **Facebook** — `POST /{comment-id}/comments` dengan **Page Access Token**.
   Token memerlukan izin `pages_manage_engagement` (app Meta harus berstatus
   *Ready for testing* atau *Live*). ID komentar dipakai apa adanya, yaitu
@@ -642,9 +668,9 @@ tidak berhenti saat token sementara kedaluwarsa.
 
 Batasan:
 
-- Balasan Instagram hanya bisa dikirim ke komentar tingkat atas; balasan untuk
-  sebuah reply akan ditempelkan ke komentar tingkat atasnya. Komentar
-  tersembunyi dan komentar pada siaran langsung tidak dapat dibalas.
+- Instagram hanya mendukung thread dua tingkat; balasan untuk sebuah reply
+  ditempelkan ke komentar induknya dan bubble yang dibalas tetap di-tag.
+  Komentar tersembunyi dan komentar pada siaran langsung tidak dapat dibalas.
 - Facebook hanya bisa membalas komentar yang masih ada dan mengizinkan balasan
   dari Page. Komentar yang sudah dihapus atau dibatasi akan ditandai gagal
   permanen agar tidak diulang terus-menerus.
@@ -654,15 +680,30 @@ Batasan:
 - Komentar publik yang sudah terlanjur terkirim ke YouTube **tidak dihapus oleh
   aplikasi**; hapus manual lewat YouTube Studio (komentar > ikon tiga titik >
   Hapus). Melati hanya menghentikan pengiriman berikutnya.
-- Retry otomatis untuk timeout dapat menghasilkan balasan ganda bila Meta
-  sebenarnya sudah menerima balasan pertama; ini keterbatasan API yang tidak
-  menyediakan idempotency key untuk komentar.
+- Meta tidak menyediakan idempotency key untuk komentar. Transisi status
+  atomik dan penyimpanan `ig_reply_id` mencegah retry normal, tetapi worker
+  yang mati tepat setelah Meta menerima balasan dan sebelum ID disimpan masih
+  dapat menghasilkan duplikat. Pantau log dan komentar manual untuk kasus ini.
 
 Variabel `.env` terkait: `SOCIAL_REPLY_ENABLED`, `SOCIAL_REPLY_TRIES`,
 `SOCIAL_REPLY_TIMEOUT`, `SOCIAL_REPLY_CONNECT_TIMEOUT`, `SOCIAL_REPLY_JOB_TIMEOUT`,
 `SOCIAL_REPLY_BACKOFF_1..3`, `SOCIAL_REPLY_STUCK_AFTER_MINUTES`,
-`SOCIAL_REPLY_NOTIFY_STUCK`, `META_PAGE_ID`, `META_PAGE_TOKEN`, dan
-`META_GRAPH_VERSION`.
+`SOCIAL_REPLY_NOTIFY_STUCK`, `META_APP_ID`, `META_APP_SECRET`, `META_PAGE_ID`,
+`META_PAGE_TOKEN`, `META_IG_USER_ID`, `META_IG_USERNAME`, dan
+`META_GRAPH_VERSION`. `META_APP_ID`/`META_APP_SECRET` dipakai untuk
+`debug_token`; bila kosong, pemeriksaan memakai token itu sendiri.
+
+Setelah migrasi, lengkapi metadata komentar lama satu kali:
+
+```bash
+php artisan migrate
+php artisan social:backfill-instagram --limit=100 --dry-run  # cek dulu
+php artisan social:backfill-instagram                       # simpan username/parent_id
+php artisan config:clear
+```
+
+Jalankan `php artisan meta:check-token` sekali setelah mengganti token, lalu
+pastikan scheduler aktif agar pemeriksaan harian dan notifikasi berjalan.
 
 Penting:
 

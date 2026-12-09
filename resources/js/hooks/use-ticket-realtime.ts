@@ -15,10 +15,12 @@ export interface EmailStatusEvent {
     email_sent_at?: string | null;
     email_failed_at?: string | null;
     email_error?: string | null;
+    delivery_state?: 'pending' | 'sent' | null;
 }
 
 export interface SocialStatusEvent {
     response_id: number;
+    delivery_state?: 'pending' | 'sent' | null;
     social_delivery: NonNullable<TicketResponseItem['social_delivery']>;
 }
 

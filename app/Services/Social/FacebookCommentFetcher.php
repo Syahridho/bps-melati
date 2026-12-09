@@ -17,7 +17,7 @@ class FacebookCommentFetcher implements SocialCommentFetcher
     public function fetchNewComments(?Carbon $since): array
     {
         $pageId = (string) config('services.meta.page_id');
-        $token = (string) config('services.meta.page_token');
+        $token = app(MetaTokenService::class)->resolvePageToken($pageId) ?? (string) config('services.meta.page_token');
         $version = trim((string) config('services.meta.graph_version', 'v19.0'));
 
         if ($pageId === '' || $token === '') {
@@ -127,6 +127,172 @@ class FacebookCommentFetcher implements SocialCommentFetcher
         }
 
         return $result;
+    }
+
+    /**
+     * Temukan post halaman Facebook dalam rentang waktu untuk impor historis.
+     *
+     * @return list<array{id: string, permalink: string|null}>
+     */
+    public function discoverHistoricalPosts(Carbon $since, Carbon $until, int $maxPosts = 500): array
+    {
+        $pageId = (string) config('services.meta.page_id');
+        $token = (string) config('services.meta.page_token');
+        $version = trim((string) config('services.meta.graph_version', 'v19.0'));
+
+        if ($pageId === '' || $token === '') {
+            throw new SocialApiException('Kredensial Facebook (META_PAGE_ID / META_PAGE_TOKEN) belum lengkap.', 'missing_credentials', false);
+        }
+
+        $posts = [];
+        $after = null;
+
+        for ($page = 0; $page < 30 && count($posts) < $maxPosts; $page++) {
+            $query = [
+                'fields' => 'id,permalink_url,created_time',
+                'since' => $since->timestamp,
+                'until' => $until->timestamp,
+                'limit' => 25,
+                'access_token' => $token,
+            ];
+            if ($after !== null) {
+                $query['after'] = $after;
+            }
+
+            $res = Http::retry(2, 200)->timeout(30)->get("https://graph.facebook.com/{$version}/{$pageId}/posts", $query);
+            if ($res->failed()) {
+                $this->throwGraphError($res);
+            }
+
+            $data = $res->json('data', []);
+            if (! is_array($data) || $data === []) {
+                break;
+            }
+
+            foreach ($data as $post) {
+                $postId = (string) ($post['id'] ?? '');
+                if ($postId === '') {
+                    continue;
+                }
+
+                $posts[] = [
+                    'id' => $postId,
+                    'permalink' => isset($post['permalink_url']) ? (string) $post['permalink_url'] : null,
+                ];
+
+                if (count($posts) >= $maxPosts) {
+                    break;
+                }
+            }
+
+            $nextAfter = $res->json('paging.cursors.after');
+            $hasNext = filled($res->json('paging.next'));
+            if (! $hasNext || ! is_string($nextAfter) || $nextAfter === '') {
+                break;
+            }
+            $after = $nextAfter;
+        }
+
+        return $posts;
+    }
+
+    /**
+     * Ambil komentar pada satu post Facebook dalam rentang waktu dengan paginasi cursor `after`.
+     *
+     * @return list<NormalizedSocialComment>
+     */
+    public function fetchPostCommentsInRange(string $postId, ?string $postPermalink, Carbon $since, Carbon $until, int $maxComments = 5000): array
+    {
+        $token = (string) config('services.meta.page_token');
+        $version = trim((string) config('services.meta.graph_version', 'v19.0'));
+
+        if ($token === '') {
+            throw new SocialApiException('META_PAGE_TOKEN belum dikonfigurasi.', 'missing_credentials', false);
+        }
+
+        $result = [];
+        $after = null;
+
+        for ($page = 0; $page < 50 && count($result) < $maxComments; $page++) {
+            $query = [
+                'fields' => 'id,message,from{id,name},created_time,permalink_url',
+                'limit' => 100,
+                'access_token' => $token,
+            ];
+            if ($after !== null) {
+                $query['after'] = $after;
+            }
+
+            $res = Http::retry(2, 200)->timeout(30)->get("https://graph.facebook.com/{$version}/{$postId}/comments", $query);
+            if ($res->failed()) {
+                $this->throwGraphError($res);
+            }
+
+            $comments = $res->json('data', []);
+            if (! is_array($comments) || $comments === []) {
+                break;
+            }
+
+            foreach ($comments as $comment) {
+                $text = trim((string) ($comment['message'] ?? ''));
+                $commentId = (string) ($comment['id'] ?? '');
+                if ($text === '' || $commentId === '') {
+                    continue;
+                }
+
+                $occurredAt = Carbon::parse((string) ($comment['created_time'] ?? now()->toIso8601String()));
+                if ($occurredAt->lt($since) || $occurredAt->gt($until)) {
+                    continue;
+                }
+
+                $from = is_array($comment['from'] ?? null) ? $comment['from'] : [];
+
+                $result[] = new NormalizedSocialComment(
+                    platform: 'facebook',
+                    externalId: $commentId,
+                    externalParentId: $postId,
+                    externalPermalink: $comment['permalink_url'] ?? $postPermalink,
+                    externalAuthorHandle: isset($from['id']) ? (string) $from['id'] : null,
+                    authorName: $from['name'] ?? null,
+                    content: $text,
+                    occurredAt: $occurredAt,
+                );
+
+                if (count($result) >= $maxComments) {
+                    break;
+                }
+            }
+
+            $nextAfter = $res->json('paging.cursors.after');
+            $hasNext = filled($res->json('paging.next'));
+            if (! $hasNext || ! is_string($nextAfter) || $nextAfter === '') {
+                break;
+            }
+            $after = $nextAfter;
+        }
+
+        return $result;
+    }
+
+    private function throwGraphError(Response $response): never
+    {
+        $this->logGraphError('facebook', $response);
+        $status = $response->status();
+        $code = (int) ($response->json('error.code') ?? 0);
+
+        if ($status === 401 || $code === 190) {
+            throw new SocialApiException('Token akses Meta tidak valid atau sudah kedaluwarsa.', (string) $code, false);
+        }
+
+        if ($status === 403 || in_array($code, [10, 200], true)) {
+            throw new SocialApiException('Izin aplikasi Meta tidak mencukupi untuk membaca komentar Facebook.', (string) $code, false);
+        }
+
+        if ($status === 429 || $status >= 500 || in_array($code, [1, 2, 4, 17, 32, 613], true)) {
+            throw new SocialApiException('Batas permintaan atau gangguan sementara Facebook Graph API.', (string) ($code ?: $status), true);
+        }
+
+        throw new SocialApiException('Facebook Graph API mengembalikan error ('.$status.').', (string) ($code ?: $status), false);
     }
 
     private function logGraphError(string $platform, Response $response): void

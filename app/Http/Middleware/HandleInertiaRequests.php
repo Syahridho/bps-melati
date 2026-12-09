@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\AuditFlag;
+use App\Services\Social\MetaTokenService;
 use App\Services\Social\QueueHealthService;
 use App\Support\InboxCounter;
 use Illuminate\Foundation\Inspiring;
@@ -81,6 +82,9 @@ class HandleInertiaRequests extends Middleware
             // Banner admin: worker antrean mati, job menumpuk, atau tanggapan macet/gagal.
             'delivery_health' => fn () => $request->user()?->isAdmin()
                 ? app(QueueHealthService::class)->banner()
+                : null,
+            'meta_token_issue' => fn () => $request->user()?->isAdmin()
+                ? app(MetaTokenService::class)->issue()
                 : null,
             'vapid_public_key' => env('VAPID_PUBLIC_KEY'),
             'flash' => [

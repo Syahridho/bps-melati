@@ -66,6 +66,7 @@ return new class extends Migration
     private function backfillLastStaffResponseAt(): void
     {
         Ticket::query()
+            ->withoutGlobalScopes()
             ->whereNull('last_staff_response_at')
             ->whereHas('responses', fn ($q) => $q->whereNotNull('user_id'))
             ->select('id')

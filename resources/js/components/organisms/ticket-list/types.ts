@@ -32,6 +32,7 @@ export interface TicketListEntry {
      * Hanya Laporan Masuk yang mengisinya; halaman lain biarkan null.
      */
     recently_answered_by?: string | null;
+    thread_ticket_count?: number;
     has_profanity?: boolean;
 
     /** PIC dan mode penanganan tiket (Laporan Masuk). */

@@ -7,6 +7,7 @@ use App\Enums\HolidayType;
 use App\Enums\LeaveStatus;
 use App\Events\DutyScheduleChanged;
 use App\Models\DutySchedule;
+use App\Models\DutyScheduleOverride;
 use App\Models\Holiday;
 use App\Models\LeaveRequest;
 use App\Models\OperatorLoginLog;
@@ -181,6 +182,8 @@ class DutyScheduleService
     public function assign(Carbon $date, User $operator, User $actor, ?string $note = null, bool $confirmPending = false): array
     {
         $date = $date->copy()->timezone($this->timezone())->startOfDay();
+        $this->guardDateEditable($date, $actor, 'assign');
+
         $lockKey = 'duty:lock:'.$date->toDateString();
 
         $result = Cache::lock($lockKey, (int) config('duty_schedule.lock_seconds', 10))
@@ -189,9 +192,16 @@ class DutyScheduleService
                     $this->guardAssignable($date, $operator, $confirmPending);
 
                     $existing = DutySchedule::query()
+                        ->with('operator:id,name')
                         ->whereDate('date', $date->toDateString())
                         ->lockForUpdate()
                         ->first();
+
+                    $before = $existing === null ? null : [
+                        'operator_id' => $existing->user_id,
+                        'operator_name' => $existing->operator?->name,
+                        'status' => $existing->status->value,
+                    ];
 
                     if ($existing !== null && (int) $existing->user_id === (int) $operator->id) {
                         $existing->update([
@@ -200,7 +210,7 @@ class DutyScheduleService
                             'status' => DutyStatus::Active,
                         ]);
 
-                        return ['schedule' => $existing, 'action' => 'updated'];
+                        return ['schedule' => $existing, 'action' => 'updated', 'before' => $before];
                     }
 
                     if ($existing !== null) {
@@ -211,7 +221,7 @@ class DutyScheduleService
                             'status' => DutyStatus::Active,
                         ]);
 
-                        return ['schedule' => $existing, 'action' => 'replaced'];
+                        return ['schedule' => $existing, 'action' => 'replaced', 'before' => $before];
                     }
 
                     $schedule = DutySchedule::create([
@@ -222,7 +232,7 @@ class DutyScheduleService
                         'status' => DutyStatus::Active,
                     ]);
 
-                    return ['schedule' => $schedule, 'action' => 'created'];
+                    return ['schedule' => $schedule, 'action' => 'created', 'before' => null];
                 });
             });
 
@@ -238,6 +248,12 @@ class DutyScheduleService
             request: request(),
             meta: [
                 'date' => $date->toDateString(),
+                'before' => $result['before'],
+                'after' => [
+                    'operator_id' => $operator->id,
+                    'operator_name' => $operator->name,
+                    'status' => DutyStatus::Active->value,
+                ],
                 'operator_id' => $operator->id,
                 'operator_name' => $operator->name,
             ],
@@ -245,21 +261,35 @@ class DutyScheduleService
 
         DutyScheduleChanged::dispatch($eventType, $date->toDateString(), $operator->id);
 
-        return $result;
+        return ['schedule' => $result['schedule'], 'action' => $result['action']];
     }
 
     /**
      * Hapus operator dari satu tanggal.
+     *
+     * @throws ValidationException
      */
-    public function remove(Carbon $date, User $actor): bool
+    public function remove(Carbon $date, User $actor, ?int $scheduleId = null): bool
     {
         $date = $date->copy()->timezone($this->timezone())->startOfDay();
+
+        // Jika ID record dikirim, selalu periksa tanggal record di DB (anti manipulasi payload).
+        if ($scheduleId !== null) {
+            $targetSchedule = DutySchedule::query()->find($scheduleId);
+            if ($targetSchedule !== null) {
+                $date = $targetSchedule->date->copy()->timezone($this->timezone())->startOfDay();
+            }
+        }
+
+        $this->guardDateEditable($date, $actor, 'remove');
+
         $lockKey = 'duty:lock:'.$date->toDateString();
 
         $removed = Cache::lock($lockKey, (int) config('duty_schedule.lock_seconds', 10))
-            ->block((int) config('duty_schedule.lock_wait_seconds', 5), function () use ($date): ?DutySchedule {
-                return DB::transaction(function () use ($date): ?DutySchedule {
+            ->block((int) config('duty_schedule.lock_wait_seconds', 5), function () use ($date): ?array {
+                return DB::transaction(function () use ($date): ?array {
                     $schedule = DutySchedule::query()
+                        ->with('operator:id,name')
                         ->whereDate('date', $date->toDateString())
                         ->lockForUpdate()
                         ->first();
@@ -268,9 +298,21 @@ class DutyScheduleService
                         return null;
                     }
 
+                    if ($schedule->isLocked()) {
+                        throw ValidationException::withMessages([
+                            'date' => DutySchedule::LOCKED_MESSAGE,
+                        ]);
+                    }
+
+                    $snapshot = [
+                        'user_id' => $schedule->user_id,
+                        'operator_name' => $schedule->operator?->name,
+                        'status' => $schedule->status->value,
+                    ];
+
                     $schedule->delete();
 
-                    return $schedule;
+                    return $snapshot;
                 });
             });
 
@@ -288,13 +330,199 @@ class DutyScheduleService
             request: request(),
             meta: [
                 'date' => $date->toDateString(),
-                'operator_id' => $removed->user_id,
+                'before' => [
+                    'operator_id' => $removed['user_id'],
+                    'operator_name' => $removed['operator_name'],
+                    'status' => $removed['status'],
+                ],
+                'after' => null,
+                'operator_id' => $removed['user_id'],
             ],
         );
 
-        DutyScheduleChanged::dispatch('duty.schedule.removed', $date->toDateString(), $removed->user_id);
+        DutyScheduleChanged::dispatch('duty.schedule.removed', $date->toDateString(), $removed['user_id']);
 
         return true;
+    }
+
+    /**
+     * Salin jadwal dari minggu sebelumnya ke minggu target, melewati hari terkunci.
+     *
+     * @return array{copied: int, skipped_locked: int, skipped_other: int}
+     */
+    public function copyFromPreviousWeek(Carbon $targetMonday, User $actor): array
+    {
+        $targetMonday = $this->mondayOf($targetMonday);
+        $sourceMonday = $targetMonday->copy()->subWeek();
+        $sourceSunday = $sourceMonday->copy()->endOfWeek(Carbon::SUNDAY);
+
+        $sourceSchedules = DutySchedule::query()
+            ->with('operator')
+            ->betweenDates($sourceMonday, $sourceSunday)
+            ->get()
+            ->keyBy(fn (DutySchedule $s): int => $s->date->isoWeekday());
+
+        $copied = 0;
+        $skippedLocked = 0;
+        $skippedOther = 0;
+
+        for ($offset = 0; $offset < 7; $offset++) {
+            $targetDate = $targetMonday->copy()->addDays($offset);
+
+            if (DutySchedule::isDateLocked($targetDate)) {
+                $skippedLocked++;
+
+                continue;
+            }
+
+            $source = $sourceSchedules->get($targetDate->isoWeekday());
+            $operator = $source?->operator;
+            if (! $source instanceof DutySchedule || ! $operator instanceof User) {
+                $skippedOther++;
+
+                continue;
+            }
+
+            try {
+                $this->assign($targetDate, $operator, $actor, $source->note, true);
+                $copied++;
+            } catch (ValidationException) {
+                $skippedOther++;
+            }
+        }
+
+        AuditLogger::log(
+            eventType: 'duty.schedule.week_copied',
+            category: 'jadwal',
+            actor: $actor,
+            request: request(),
+            meta: [
+                'target_week' => $targetMonday->toDateString(),
+                'source_week' => $sourceMonday->toDateString(),
+                'copied' => $copied,
+                'skipped_locked' => $skippedLocked,
+                'skipped_other' => $skippedOther,
+            ],
+        );
+
+        return [
+            'copied' => $copied,
+            'skipped_locked' => $skippedLocked,
+            'skipped_other' => $skippedOther,
+        ];
+    }
+
+    /**
+     * Penggantian darurat khusus HARI INI tanpa menghapus jadwal operator semula.
+     *
+     * @throws ValidationException
+     */
+    public function emergencyOverride(Carbon $date, User $replacementOperator, User $actor, string $reason): DutyScheduleOverride
+    {
+        $date = $date->copy()->timezone($this->timezone())->startOfDay();
+        $today = $this->today();
+
+        if (! $date->isSameDay($today)) {
+            $this->logLockedAttempt($date, $actor, 'emergency_override');
+
+            throw ValidationException::withMessages([
+                'date' => 'Penggantian darurat hanya diperbolehkan untuk jadwal hari ini.',
+            ]);
+        }
+
+        $trimmedReason = trim($reason);
+        if (mb_strlen($trimmedReason) < 10) {
+            throw ValidationException::withMessages([
+                'reason' => 'Alasan penggantian darurat wajib diisi minimal 10 karakter.',
+            ]);
+        }
+
+        $this->guardAssignable($date, $replacementOperator, true, allowLockedToday: true);
+
+        $lockKey = 'duty:lock:'.$date->toDateString();
+
+        $result = Cache::lock($lockKey, (int) config('duty_schedule.lock_seconds', 10))
+            ->block((int) config('duty_schedule.lock_wait_seconds', 5), function () use ($date, $replacementOperator, $actor, $trimmedReason): array {
+                return DB::transaction(function () use ($date, $replacementOperator, $actor, $trimmedReason): array {
+                    $existing = DutySchedule::query()
+                        ->with('operator:id,name')
+                        ->whereDate('date', $date->toDateString())
+                        ->first();
+
+                    if ($existing !== null && (int) $existing->user_id === (int) $replacementOperator->id) {
+                        throw ValidationException::withMessages([
+                            'user_id' => 'Operator pengganti harus berbeda dari operator yang terjadwal.',
+                        ]);
+                    }
+
+                    $override = DutyScheduleOverride::query()->updateOrCreate(
+                        ['date' => $date->toDateString()],
+                        [
+                            'duty_schedule_id' => $existing?->id,
+                            'original_user_id' => $existing?->user_id,
+                            'replacement_user_id' => $replacementOperator->id,
+                            'created_by' => $actor->id,
+                            'reason' => $trimmedReason,
+                        ]
+                    );
+
+                    return ['override' => $override, 'existing' => $existing];
+                });
+            });
+
+        $this->invalidateForDate($date);
+        DutyCache::forgetToday($date->toDateString());
+
+        /** @var DutySchedule|null $existing */
+        $existing = $result['existing'];
+        /** @var DutyScheduleOverride $override */
+        $override = $result['override'];
+
+        AuditLogger::log(
+            eventType: 'duty.schedule.emergency_override',
+            category: 'jadwal',
+            actor: $actor,
+            request: request(),
+            meta: [
+                'date' => $date->toDateString(),
+                'original_operator_id' => $existing?->user_id,
+                'original_operator_name' => $existing?->operator?->name,
+                'replacement_operator_id' => $replacementOperator->id,
+                'replacement_operator_name' => $replacementOperator->name,
+                'reason' => $trimmedReason,
+            ],
+        );
+
+        DutyScheduleChanged::dispatch('duty.schedule.emergency_override', $date->toDateString(), $replacementOperator->id);
+
+        return $override;
+    }
+
+    public function guardDateEditable(Carbon $date, User $actor, string $action): void
+    {
+        if (DutySchedule::isDateLocked($date)) {
+            $this->logLockedAttempt($date, $actor, $action);
+
+            throw ValidationException::withMessages([
+                'date' => DutySchedule::LOCKED_MESSAGE,
+            ]);
+        }
+    }
+
+    private function logLockedAttempt(Carbon $date, User $actor, string $action): void
+    {
+        AuditLogger::log(
+            eventType: 'duty.schedule.locked_attempt',
+            category: 'jadwal',
+            actor: $actor,
+            request: request(),
+            meta: [
+                'date' => $date->toDateString(),
+                'action' => $action,
+                'endpoint' => request()?->path(),
+            ],
+            severity: 'warning',
+        );
     }
 
     /**
@@ -302,8 +530,13 @@ class DutyScheduleService
      *
      * @throws ValidationException
      */
-    public function guardAssignable(Carbon $date, User $operator, bool $confirmPending = false): void
+    public function guardAssignable(Carbon $date, User $operator, bool $confirmPending = false, bool $allowLockedToday = false): void
     {
+        if (! $allowLockedToday && DutySchedule::isDateLocked($date)) {
+            throw ValidationException::withMessages([
+                'date' => DutySchedule::LOCKED_MESSAGE,
+            ]);
+        }
         if (! $this->isWorkDay($date)) {
             throw ValidationException::withMessages([
                 'date' => 'Hari Sabtu dan Minggu tidak memiliki jadwal piket.',
@@ -377,6 +610,12 @@ class DutyScheduleService
             ->get()
             ->keyBy(fn (DutySchedule $schedule): string => $schedule->date->toDateString());
 
+        $overrides = DutyScheduleOverride::query()
+            ->with(['originalOperator:id,name,avatar_path', 'replacementOperator:id,name,avatar_path'])
+            ->whereBetween('date', [$monday->toDateString(), $sunday->toDateString()])
+            ->get()
+            ->keyBy(fn (DutyScheduleOverride $override): string => $override->date->toDateString());
+
         $holidays = Holiday::query()
             ->betweenDates($monday, $sunday)
             ->get()
@@ -420,6 +659,7 @@ class DutyScheduleService
                 ->all();
 
             $isWorkDay = $this->isWorkDay($day);
+            $override = $overrides->get($key);
 
             $days[] = [
                 'date' => $key,
@@ -427,6 +667,8 @@ class DutyScheduleService
                 'is_work_day' => $isWorkDay,
                 'is_weekend' => ! $isWorkDay,
                 'is_today' => $day->isSameDay($today),
+                'is_locked' => DutySchedule::isDateLocked($day),
+                'can_emergency_override' => $day->isSameDay($today) && $isWorkDay && $holiday === null,
                 'hours' => $isWorkDay ? $this->hoursFor($day) : null,
                 'holiday' => $holiday === null ? null : [
                     'id' => $holiday->id,
@@ -444,6 +686,21 @@ class DutyScheduleService
                         'name' => $schedule->operator?->name,
                         'avatar_url' => $schedule->operator?->avatar_url,
                     ],
+                ],
+                'override' => $override === null ? null : [
+                    'id' => $override->id,
+                    'reason' => $override->reason,
+                    'original_operator' => $override->originalOperator ? [
+                        'id' => $override->originalOperator->id,
+                        'name' => $override->originalOperator->name,
+                        'avatar_url' => $override->originalOperator->avatar_url,
+                    ] : null,
+                    'replacement_operator' => [
+                        'id' => $override->replacementOperator?->id,
+                        'name' => $override->replacementOperator?->name,
+                        'avatar_url' => $override->replacementOperator?->avatar_url,
+                    ],
+                    'created_at' => $override->created_at?->toIso8601String(),
                 ],
                 'approved_leaves' => $approvedForDay,
                 'pending_leaves' => $pendingForDay,
@@ -466,6 +723,7 @@ class DutyScheduleService
     {
         $affected = DutySchedule::query()
             ->where('user_id', $leave->user_id)
+            ->whereDate('date', '>', $this->today()->toDateString())
             ->betweenDates($leave->start_date->copy()->startOfDay(), $leave->end_date->copy()->endOfDay())
             ->update(['status' => DutyStatus::Conflict]);
 
@@ -515,12 +773,20 @@ class DutyScheduleService
                 ->whereDate('date', $today->toDateString())
                 ->first();
 
-            if ($schedule === null) {
+            $override = DutyScheduleOverride::query()
+                ->with('replacementOperator:id,name,avatar_path')
+                ->whereDate('date', $today->toDateString())
+                ->first();
+
+            if ($schedule === null && $override === null) {
                 return null;
             }
 
+            $effectiveUserId = $override?->replacement_user_id ?? $schedule?->user_id;
+            $effectiveOperator = $override?->replacementOperator ?? $schedule?->operator;
+
             $login = OperatorLoginLog::query()
-                ->where('user_id', $schedule->user_id)
+                ->where('user_id', $effectiveUserId)
                 ->onDate($today->toDateString())
                 ->orderBy('logged_in_at')
                 ->first();
@@ -529,12 +795,12 @@ class DutyScheduleService
                 'date' => $today->toDateString(),
                 'hours' => $this->hoursFor($today),
                 'holiday' => $this->holidayOn($today),
-                'status' => $schedule->status->value,
-                'status_label' => $schedule->status->label(),
+                'status' => $schedule?->status->value ?? DutyStatus::Active->value,
+                'status_label' => $schedule?->status->label() ?? DutyStatus::Active->label(),
                 'operator' => [
-                    'id' => $schedule->operator?->id,
-                    'name' => $schedule->operator?->name,
-                    'avatar_url' => $schedule->operator?->avatar_url,
+                    'id' => $effectiveOperator?->id,
+                    'name' => $effectiveOperator?->name,
+                    'avatar_url' => $effectiveOperator?->avatar_url,
                 ],
                 'login' => $login === null ? null : [
                     'logged_in_at' => $login->logged_in_at?->toIso8601String(),

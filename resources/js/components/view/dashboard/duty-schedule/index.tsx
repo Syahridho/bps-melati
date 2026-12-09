@@ -10,7 +10,7 @@ import AdminPage from '@/layouts/dashboard/page';
 import { addDays } from '@/lib/duty-date';
 import { type DutyScheduleAdminProps } from '@/types/duty-schedule';
 import { router, usePage } from '@inertiajs/react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -59,6 +59,7 @@ export default function DutyScheduleAdminView() {
                 onError: (errors) => {
                     const message = errors.date ?? errors.user_id ?? errors.confirm_pending ?? 'Gagal menyimpan jadwal.';
                     toast.error(message);
+                    reload();
                 },
             },
         );
@@ -69,7 +70,45 @@ export default function DutyScheduleAdminView() {
         router.delete(route('dashboard.admin.duty-schedules.destroy', date), {
             preserveScroll: true,
             onFinish: () => setProcessing(false),
+            onError: (errors) => {
+                const message = errors.date ?? 'Gagal menghapus jadwal.';
+                toast.error(message);
+                reload();
+            },
         });
+    };
+
+    const copyWeek = () => {
+        setProcessing(true);
+        router.post(
+            route('dashboard.admin.duty-schedules.copy-week'),
+            { week: week.week_start },
+            {
+                preserveScroll: true,
+                onFinish: () => setProcessing(false),
+                onError: (errors) => {
+                    toast.error(errors.week ?? 'Gagal menyalin jadwal minggu sebelumnya.');
+                    reload();
+                },
+            },
+        );
+    };
+
+    const emergencyOverride = (date: string, userId: number, reason: string) => {
+        setProcessing(true);
+        router.post(
+            route('dashboard.admin.duty-schedules.emergency-override'),
+            { date, user_id: userId, reason },
+            {
+                preserveScroll: true,
+                onFinish: () => setProcessing(false),
+                onError: (errors) => {
+                    const message = errors.reason ?? errors.user_id ?? errors.date ?? 'Gagal mencatat penggantian darurat.';
+                    toast.error(message);
+                    reload();
+                },
+            },
+        );
     };
 
     const decide = (action: 'approve' | 'reject') => (id: number, note: string) => {
@@ -143,7 +182,10 @@ export default function DutyScheduleAdminView() {
                                     {week.is_current_week ? 'Minggu berjalan' : 'Minggu lain'}
                                 </p>
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Button variant="outline" size="sm" onClick={copyWeek} disabled={processing}>
+                                    <Copy className="mr-1.5 size-3.5" /> Salin minggu lalu
+                                </Button>
                                 <Button variant="outline" size="sm" onClick={() => goToWeek(addDays(week.week_start, -7))}>
                                     <ChevronLeft className="mr-1 size-4" /> Sebelumnya
                                 </Button>
@@ -156,7 +198,14 @@ export default function DutyScheduleAdminView() {
                             </div>
                         </div>
 
-                        <WeeklyBoard week={week} operators={operators} processing={processing} onAssign={assign} onRemove={remove} />
+                        <WeeklyBoard
+                            week={week}
+                            operators={operators}
+                            processing={processing}
+                            onAssign={assign}
+                            onRemove={remove}
+                            onEmergencyOverride={emergencyOverride}
+                        />
                     </TabsContent>
 
                     <TabsContent value="cuti">

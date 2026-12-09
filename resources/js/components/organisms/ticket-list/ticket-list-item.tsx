@@ -86,6 +86,14 @@ export const TicketListItem = memo(function TicketListItem({ ticket, isPopoverOp
                                 Mengandung kata kasar
                             </Badge>
                         )}
+                        {(ticket.thread_ticket_count ?? 1) > 1 && (
+                            <Badge
+                                variant="outline"
+                                className="border-pink-500/30 bg-pink-500/10 text-[10px] text-pink-700 dark:text-pink-300"
+                            >
+                                Thread bersama ({ticket.thread_ticket_count} tiket)
+                            </Badge>
+                        )}
                     </div>
                 </Link>
 

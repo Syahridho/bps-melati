@@ -14,6 +14,7 @@ import { TicketInfoGrid } from '@/components/organisms/ticket-detail/ticket-info
 import { TicketResponseHistory } from '@/components/organisms/ticket-detail/ticket-response-history';
 import { Separator } from '@/components/ui/separator';
 import { useAttachmentPreviewItem } from '@/hooks/use-attachment-preview-item';
+import { useNavContext } from '@/hooks/use-nav-context';
 import { type ShowProps } from '@/types/completed-reports';
 import { usePage } from '@inertiajs/react';
 import { useState } from 'react';
@@ -21,6 +22,7 @@ import { useState } from 'react';
 export default function ShowCompletedReportsView() {
     const { auth, ticket } = usePage<ShowProps>().props;
     const routePrefix = auth.user.role === 'admin' ? 'dashboard.admin' : 'dashboard.operator';
+    const navContext = useNavContext();
 
     const [showOriginal, setShowOriginal] = useState(false);
     const toggleOriginal = () => setShowOriginal((prev) => !prev);
@@ -33,8 +35,8 @@ export default function ShowCompletedReportsView() {
     return (
         <TicketDetailLayout
             ticketNumber={ticket.ticket_number}
-            backHref={route(`${routePrefix}.completed-reports.index`)}
-            backLabel="Laporan Selesai"
+            backHref={navContext.backHref}
+            backLabel={navContext.backLabel}
             headerActions={
                 <TicketFlagButton
                     ticket={ticket}

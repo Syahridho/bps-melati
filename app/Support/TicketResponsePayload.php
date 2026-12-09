@@ -7,6 +7,7 @@ use App\Models\Ticket;
 use App\Models\TicketResponse;
 use App\Services\Social\DeliveryStatus;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 class TicketResponsePayload
 {
@@ -29,19 +30,70 @@ class TicketResponsePayload
      *     attachments: list<array{id: int, original_name: string, mime_type: string|null, size: int, url: string}>
      * }
      */
+    /**
+     * Satu pintu pemetaan status pengiriman untuk filter Riwayat Tanggapan:
+     * - 'pending' = belum terkirim ke pelapor (internal belum dikirim, menunggu, sending, macet, gagal, email pending/failed/bounced)
+     * - 'sent'    = sudah terkirim/tersampaikan (sent, skipped, balasan_pelapor, sistem, instagram_direct, internal sudah dikirim)
+     */
+    public static function deliveryState(TicketResponse $response): string
+    {
+        $response->loadMissing(['socialDelivery', 'deliveredResponse']);
+
+        if ((bool) $response->is_system || $response->source === 'instagram_direct') {
+            return 'sent';
+        }
+
+        if ((bool) $response->is_internal) {
+            return $response->deliveredResponse === null ? 'pending' : 'sent';
+        }
+
+        if ($response->type === 'balasan_pelapor' || $response->user_id === null) {
+            return 'sent';
+        }
+
+        if ($response->socialDelivery !== null) {
+            $socialStatus = DeliveryStatus::value($response->socialDelivery);
+
+            return in_array($socialStatus, ['pending', 'sending', 'stuck', 'failed'], true) ? 'pending' : 'sent';
+        }
+
+        $emailStatus = $response->email_status instanceof EmailStatus
+            ? $response->email_status->value
+            : $response->email_status;
+
+        return in_array($emailStatus, ['pending', 'failed', 'bounced'], true) ? 'pending' : 'sent';
+    }
+
     public static function from(TicketResponse $response, Ticket $ticket, ?ProfanityFilter $filter = null, bool $includeOriginal = false): array
     {
-        $response->loadMissing(['user', 'attachments', 'socialDelivery', 'deliveredResponse.user', 'deliveredResponse.socialDelivery']);
+        $response->loadMissing(['user', 'attachments', 'socialDelivery', 'deliveredResponse.user', 'deliveredResponse.socialDelivery', 'replyTo.user', 'replyToTicket', 'ticket']);
 
         $isSystem = (bool) $response->is_system;
         $isInternal = (bool) $response->is_internal;
-        $isReporter = $isSystem || $response->user_id === null || $response->type === 'balasan_pelapor';
-        $hideDeliveryStatus = $isReporter || $isInternal;
+        $isInstagramDirect = $response->source === 'instagram_direct';
+        $isReporter = ! $isInstagramDirect && ($isSystem || $response->user_id === null || $response->type === 'balasan_pelapor');
+        $hideDeliveryStatus = $isReporter || $isInternal || $isInstagramDirect;
+        $igHandle = $response->ig_username
+            ? '@'.ltrim($response->ig_username, '@')
+            : ($ticket->channel?->name ?? 'Instagram');
+        $rootReporterHandle = ltrim(mb_strtolower((string) ($ticket->instagramUsername() ?? '')), '@');
+        $responseHandle = ltrim(mb_strtolower((string) ($response->ig_username ?? '')), '@');
+        $isOtherParty = $isReporter
+            && ! $isSystem
+            && $ticket->socialPlatform() === 'instagram'
+            && $responseHandle !== ''
+            && $rootReporterHandle !== ''
+            && $responseHandle !== $rootReporterHandle;
+
         $userName = $isSystem
             ? 'Sistem'
-            : ($isReporter
-                ? ($ticket->reporter_name ? $ticket->reporter_name.' (Pelapor)' : 'Pelapor')
-                : ($response->user?->name ?? '-'));
+            : ($isInstagramDirect
+                ? $igHandle
+                : ($isReporter
+                    ? ($response->ig_username
+                        ? '@'.ltrim($response->ig_username, '@').($isOtherParty ? '' : ' (Pelapor)')
+                        : ($ticket->reporter_name ? $ticket->reporter_name.' (Pelapor)' : 'Pelapor'))
+                    : ($response->user?->name ?? '-')));
 
         $statusValue = $response->email_status instanceof EmailStatus
             ? $response->email_status->value
@@ -62,13 +114,86 @@ class TicketResponsePayload
                 ? $deliveredResponse->email_status->value
                 : $deliveredResponse?->email_status);
 
+        $replyTo = null;
+        if ($response->replyTo !== null) {
+            $quoted = $response->replyTo;
+            $quotedAuthor = $quoted->is_system
+                ? 'Sistem'
+                : ($quoted->source === 'instagram_direct'
+                    ? ($quoted->ig_username ? '@'.ltrim($quoted->ig_username, '@') : 'Instagram')
+                    : ($quoted->user?->name ?? ($ticket->reporter_name ?: 'Pelapor')));
+            $replyTo = [
+                'kind' => 'response',
+                'id' => $quoted->id,
+                'author_name' => $quotedAuthor,
+                'excerpt' => Str::limit(trim((string) ($filter ? $filter->censor($quoted->message) : $quoted->message)), 120),
+                'anchor_id' => 'timeline-response-'.$quoted->id,
+            ];
+        } elseif ($response->replyToTicket !== null) {
+            $quotedTicket = $response->replyToTicket;
+            $quotedAuthor = $quotedTicket->instagramUsername() !== null
+                ? '@'.$quotedTicket->instagramUsername()
+                : ($quotedTicket->reporter_name ?: 'Pelapor');
+            $replyTo = [
+                'kind' => 'ticket',
+                'id' => $quotedTicket->id,
+                'author_name' => $quotedAuthor,
+                'excerpt' => Str::limit(trim((string) ($filter ? $filter->censor((string) $quotedTicket->content) : $quotedTicket->content)), 120),
+                'anchor_id' => 'timeline-ig-'.$quotedTicket->id,
+            ];
+        }
+
+        $targetTicket = null;
+        $targetUsername = null;
+        if ($ticket->socialPlatform() === 'instagram' && ! $isInternal && ! $isSystem) {
+            if (preg_match('/^@([A-Za-z0-9_.]+)/', trim((string) $response->message), $m) === 1) {
+                $mentionedHandle = ltrim(mb_strtolower($m[1]), '@');
+                $currentReporterHandle = ltrim(mb_strtolower((string) ($ticket->instagramUsername() ?? '')), '@');
+                if ($mentionedHandle !== $currentReporterHandle) {
+                    $targetTicket = Ticket::query()
+                        ->where('source_app', 'social_instagram')
+                        ->where(function ($q) use ($ticket): void {
+                            if ($ticket->instagram_thread_id !== null) {
+                                $q->where('instagram_thread_id', $ticket->instagram_thread_id);
+                            } elseif ($ticket->instagramRootId() !== null) {
+                                $q->where('ig_root_comment_id', $ticket->instagramRootId())
+                                    ->orWhere('ig_comment_id', $ticket->instagramRootId());
+                            }
+                        })
+                        ->whereRaw('LOWER(ig_username) = ?', [$mentionedHandle])
+                        ->first();
+                    $targetUsername = $targetTicket?->instagramUsername() ?? $m[1];
+                }
+            } elseif ($response->ticket_id !== $ticket->id && $response->ticket !== null) {
+                $targetTicket = $response->ticket;
+                $targetUsername = $targetTicket->instagramUsername();
+            }
+        }
+
+        $routePrefix = auth()->user()?->isAdmin() ? 'dashboard.admin' : 'dashboard.operator';
+
         $result = [
             'id' => $response->id,
+            'ticket_id' => $response->ticket_id,
+            'is_other_ticket' => $targetTicket !== null || ($response->ticket_id !== $ticket->id && $targetUsername !== null),
+            'target_username' => $targetUsername,
+            'target_ticket_number' => $targetTicket?->ticket_number,
+            'target_ticket_url' => $targetTicket !== null
+                ? route("{$routePrefix}.incoming-reports.show", ['ticketNumber' => $targetTicket->ticket_number])
+                : null,
             'user_name' => $userName,
             'is_reporter' => $isReporter,
+            'is_other_party' => $isOtherParty,
+            'ig_username' => $response->ig_username,
             'is_system' => $isSystem,
             'is_internal' => $isInternal,
+            'source' => $response->source,
+            'is_from_ig_direct' => $isInstagramDirect,
+            'ig_deleted_at' => $response->ig_deleted_at?->toIso8601String(),
             'source_response_id' => $response->source_response_id,
+            'reply_to_id' => $response->reply_to_id,
+            'reply_to_ticket_id' => $response->reply_to_ticket_id,
+            'reply_to' => $replyTo,
             'delivered_at' => $isInternal
                 ? ($response->deliveredResponse?->sent_at?->toIso8601String() ?? $response->deliveredResponse?->created_at?->toIso8601String())
                 : null,
@@ -94,6 +219,7 @@ class TicketResponsePayload
             'email_sent_at' => $hideDeliveryStatus ? null : $response->email_sent_at?->toIso8601String(),
             'email_failed_at' => $hideDeliveryStatus ? null : $response->email_failed_at?->toIso8601String(),
             'email_error' => $hideDeliveryStatus ? null : $response->email_error,
+            'delivery_state' => self::deliveryState($response),
             'social_delivery' => (! $hideDeliveryStatus && $socialDelivery !== null) ? [
                 'id' => $socialDelivery->id,
                 'platform' => $socialDelivery->platform,

@@ -46,6 +46,8 @@ return [
     ],
 
     'meta' => [
+        'app_id' => env('META_APP_ID'),
+        'app_secret' => env('META_APP_SECRET'),
         'page_id' => env('META_PAGE_ID'),
         'ig_user_id' => env('META_IG_USER_ID'),
         'page_token' => env('META_PAGE_TOKEN'),
@@ -56,6 +58,13 @@ return [
     'social_import' => [
         'enabled' => env('SOCIAL_IMPORT_ENABLED', true),
         'default_classification' => env('SOCIAL_IMPORT_DEFAULT_CLASSIFICATION', 'pengaduan'),
+        'media_lookback_days' => (int) env('SOCIAL_IMPORT_MEDIA_LOOKBACK_DAYS', 30),
+        'backfill' => [
+            'max_range_days' => (int) env('SOCIAL_IMPORT_MAX_RANGE_DAYS', 730),
+            'default_max_comments' => (int) env('SOCIAL_IMPORT_BACKFILL_MAX_COMMENTS', 5000),
+            'max_comments_limit' => (int) env('SOCIAL_IMPORT_BACKFILL_MAX_LIMIT', 20000),
+            'chunk_size' => (int) env('SOCIAL_IMPORT_BACKFILL_CHUNK_SIZE', 5),
+        ],
         'reply' => [
             'enabled' => env('SOCIAL_REPLY_ENABLED', true),
             'tries' => (int) env('SOCIAL_REPLY_TRIES', 4),

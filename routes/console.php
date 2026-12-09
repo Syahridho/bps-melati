@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\CommentImportRun;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Log;
@@ -51,6 +52,13 @@ foreach (['youtube', 'facebook', 'instagram'] as $platform) {
         });
 }
 
+// Pangkas riwayat impor komentar yang melewati batas retensi sambil mempertahankan run terbaru per platform.
+Schedule::call(fn () => CommentImportRun::pruneOldRuns())
+    ->name('social:prune-import-runs')
+    ->dailyAt('02:30')
+    ->timezone('Asia/Jakarta')
+    ->onOneServer();
+
 // Heartbeat worker/scheduler untuk banner & endpoint kesehatan antrean admin.
 Schedule::command('queue:heartbeat')
     ->everyMinute()
@@ -61,6 +69,13 @@ Schedule::command('social:mark-stuck-replies')
     ->everyMinute()
     ->onOneServer()
     ->withoutOverlapping(2);
+
+// Periksa token Meta setiap pagi dan beri tahu admin bila tidak valid/akan habis.
+Schedule::command('meta:check-token')
+    ->dailyAt('06:45')
+    ->timezone('Asia/Jakarta')
+    ->onOneServer()
+    ->withoutOverlapping(10);
 
 // Ingatkan admin bila operator piket hari ini belum login melewati toleransi.
 Schedule::command('duty:notify-missing-logins')

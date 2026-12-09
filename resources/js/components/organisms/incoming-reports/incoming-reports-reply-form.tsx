@@ -7,11 +7,11 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { type TimelineReplyTarget } from '@/components/organisms/ticket-detail/unified-chat-timeline';
 import { useInputDataAttachments as useAttachments } from '@/hooks/use-input-data-attachments';
 import { PresenceMember, type ReplyConflict, type ReplyDeliveryInfo, type Status } from '@/types/incoming-reports';
 import { useForm } from '@inertiajs/react';
-import { AlertTriangle, LoaderCircle, Lock, Send } from 'lucide-react';
+import { AlertTriangle, CornerDownRight, LoaderCircle, Lock, Send, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -42,6 +42,14 @@ interface ReplyFormProps {
     socialPlatform?: SocialPlatform | null;
     replyDelivery?: ReplyDeliveryInfo;
     youtubeConnected?: boolean | null;
+    /** Bubble Instagram yang dibalas (ID tiket server, bukan username klien). */
+    replyToTicketId?: number | null;
+    replyToUsername?: string | null;
+    replyTarget?: TimelineReplyTarget | null;
+    onClearReplyTarget?: () => void;
+    forwardedQuote?: { text: string; key: number } | null;
+    threadUsernames?: string[];
+    maxExtraTags?: number;
 }
 
 export function IncomingReportsReplyForm({
@@ -64,6 +72,13 @@ export function IncomingReportsReplyForm({
     socialPlatform = null,
     replyDelivery,
     youtubeConnected = null,
+    replyToTicketId = null,
+    replyToUsername = null,
+    replyTarget = null,
+    onClearReplyTarget,
+    forwardedQuote = null,
+    threadUsernames = [],
+    maxExtraTags = 3,
 }: ReplyFormProps) {
     const defaultType = hasResponAwal || ticketStatus !== 'baru' ? 'respon_substantif' : 'respon_awal';
     const formRef = useRef<HTMLDivElement>(null);
@@ -84,14 +99,20 @@ export function IncomingReportsReplyForm({
     const isDisabledMode = deliveryMode === 'disabled';
     const allowSocialSend = Boolean(socialPlatform && !isInternalMode && !isDisabledMode);
 
-    const { data, setData, post, processing, errors, reset, clearErrors } = useForm({
+    const { data, setData, post, transform, processing, errors, reset, clearErrors } = useForm({
         response_type: defaultType,
         response_message: '',
         response_attachments: [] as File[],
         idempotency_key: idempotencyKey,
         expected_version: expectedVersion,
         send_to_social: allowSocialSend,
+        reply_to_comment_id: replyToTicketId,
+        reply_to_id: null as number | null,
+        force_internal: false,
+        confirm_duplicate: false,
+        extra_tags: [] as string[],
     });
+    const [extraTags, setExtraTags] = useState<string[]>([]);
 
     useEffect(() => {
         if (!open) {
@@ -106,14 +127,27 @@ export function IncomingReportsReplyForm({
         setSocialConfirming(false);
         submittingRef.current = false;
 
+        const initialMention =
+            replyTarget?.kind === 'ticket' && replyTarget.username
+                ? `@${replyTarget.username} `
+                : replyToUsername
+                  ? `@${replyToUsername} `
+                  : '';
+
         setData({
             response_type: defaultType,
-            response_message: '',
+            response_message: forwardedQuote?.text ?? initialMention,
             response_attachments: [],
             idempotency_key: key,
             expected_version: expectedVersion,
             send_to_social: allowSocialSend,
+            reply_to_comment_id: replyTarget?.kind === 'ticket' ? replyTarget.id : replyToTicketId,
+            reply_to_id: replyTarget?.kind === 'response' ? replyTarget.id : null,
+            force_internal: false,
+            confirm_duplicate: false,
+            extra_tags: [],
         });
+        setExtraTags([]);
         clearErrors();
         onDismissConflict();
 
@@ -140,6 +174,49 @@ export function IncomingReportsReplyForm({
             setConfirming(false);
         }
     }, [pendingNotice]);
+
+    useEffect(() => {
+        if (!open) {
+            return;
+        }
+        setData('reply_to_comment_id', replyTarget?.kind === 'ticket' ? replyTarget.id : replyToTicketId);
+        setData('reply_to_id', replyTarget?.kind === 'response' ? replyTarget.id : null);
+        if (replyTarget?.kind === 'ticket' && replyTarget.username) {
+            const mention = `@${replyTarget.username} `;
+            const trimmed = data.response_message.trim();
+            if (trimmed === '' || /^@[A-Za-z0-9_.]+\s*$/.test(trimmed)) {
+                setData('response_message', mention);
+            }
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- sinkron saat bubble dipilih
+    }, [replyToTicketId, replyTarget?.kind, replyTarget?.id, replyTarget?.username]);
+
+    useEffect(() => {
+        if (!open || !forwardedQuote) {
+            return;
+        }
+        setData('response_message', forwardedQuote.text);
+        textareaRef.current?.focus();
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- sinkron saat kutipan diteruskan
+    }, [forwardedQuote?.key]);
+
+    const toggleExtraTag = (username: string) => {
+        if (extraTags.includes(username)) {
+            const next = extraTags.filter((tag) => tag !== username);
+            setExtraTags(next);
+            setData('extra_tags', next);
+
+            return;
+        }
+
+        if (extraTags.length >= maxExtraTags) {
+            return;
+        }
+
+        const next = [...extraTags, username];
+        setExtraTags(next);
+        setData('extra_tags', next);
+    };
 
     const handleChange = useCallback(
         (value: string) => {
@@ -191,6 +268,11 @@ export function IncomingReportsReplyForm({
         lastSubmitAt.current = now;
         submittingRef.current = true;
 
+        transform((current) => ({
+            ...current,
+            force_internal: false,
+        }));
+
         post(route(`${routePrefix}.incoming-reports.responses.store`, { ticket: ticketId }), {
             forceFormData: true,
             preserveScroll: true,
@@ -216,6 +298,53 @@ export function IncomingReportsReplyForm({
                     formErrors.response_attachments ??
                     Object.values(formErrors)[0];
                 toast.error(isInternalMode ? 'Gagal menyimpan catatan internal' : 'Gagal mengirim tanggapan', {
+                    description: typeof specificError === 'string' && specificError !== '' ? specificError : 'Periksa kembali isian Anda.',
+                    position: 'bottom-right',
+                });
+            },
+            onFinish: () => {
+                submittingRef.current = false;
+            },
+        });
+    };
+
+    const handleSaveInternalNote = () => {
+        if (isDisabledMode || processing || submittingRef.current || data.response_message.trim() === '') {
+            return;
+        }
+
+        const now = Date.now();
+        if (now - lastSubmitAt.current < DOUBLE_SUBMIT_WINDOW_MS) {
+            return;
+        }
+
+        lastSubmitAt.current = now;
+        submittingRef.current = true;
+
+        transform((current) => ({
+            ...current,
+            force_internal: true,
+            send_to_social: false,
+        }));
+
+        post(route(`${routePrefix}.incoming-reports.responses.store`, { ticket: ticketId }), {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: () => {
+                setIdempotencyKey(newIdempotencyKey());
+                setSocialConfirming(false);
+                reset();
+                onDismissConflict();
+                onSuccess();
+                toast.success('Catatan internal berhasil disimpan.', { position: 'bottom-right' });
+            },
+            onError: (formErrors) => {
+                const specificError =
+                    formErrors.response_message ??
+                    formErrors.response_type ??
+                    formErrors.response_attachments ??
+                    Object.values(formErrors)[0];
+                toast.error('Gagal menyimpan catatan internal', {
                     description: typeof specificError === 'string' && specificError !== '' ? specificError : 'Periksa kembali isian Anda.',
                     position: 'bottom-right',
                 });
@@ -292,6 +421,17 @@ export function IncomingReportsReplyForm({
                         setData('response_type', 'respon_substantif');
                         clearErrors('response_message');
                     }}
+                    onConfirmDuplicate={() => {
+                        transform((current) => ({ ...current, confirm_duplicate: true }));
+                        post(route(`${routePrefix}.incoming-reports.responses.store`, { ticket: ticketId }), {
+                            preserveScroll: true,
+                            forceFormData: true,
+                            onSuccess: () => {
+                                onDismissConflict();
+                                onSuccess();
+                            },
+                        });
+                    }}
                 />
             )}
 
@@ -324,68 +464,93 @@ export function IncomingReportsReplyForm({
             </div>
 
             <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                     <Label htmlFor="reply-message">
                         {isInternalMode ? 'Catatan Internal' : 'Pesan Tanggapan'} <span className="text-destructive">*</span>
                     </Label>
                     <span className="text-muted-foreground text-[11px]">Minimal 10 karakter</span>
                 </div>
-                <div className="flex items-end gap-2">
-                    <Textarea
-                        ref={textareaRef}
-                        id="reply-message"
-                        rows={4}
-                        disabled={isDisabledMode || processing}
-                        className="min-w-0 flex-1 text-base sm:text-sm"
-                        placeholder={
-                            isInternalMode
-                                ? 'Tuliskan catatan internal untuk riwayat penanganan laporan...'
-                                : 'Tuliskan pesan tanggapan yang akan dikirimkan kepada pelapor...'
+
+                {replyTarget && (
+                    <div className="bg-muted/60 border-primary flex items-start justify-between gap-2 rounded-md border-l-4 px-3 py-2 text-xs">
+                        <div className="flex min-w-0 items-start gap-2">
+                            <CornerDownRight className="text-primary mt-0.5 size-3.5 shrink-0" />
+                            <div className="min-w-0">
+                                <p className="text-foreground font-medium">Membalas {replyTarget.authorLabel}</p>
+                                <p className="text-muted-foreground line-clamp-1 break-words">{replyTarget.excerpt}</p>
+                            </div>
+                        </div>
+                        {onClearReplyTarget ? (
+                            <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                className="size-6 shrink-0"
+                                aria-label="Batal balas bubble"
+                                onClick={onClearReplyTarget}
+                            >
+                                <X className="size-3.5" />
+                            </Button>
+                        ) : null}
+                    </div>
+                )}
+
+                {socialPlatform === 'instagram' && !isInternalMode && (replyTarget?.username ?? replyToUsername) && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-pink-500/30 bg-pink-500/10 px-2 py-0.5 font-medium text-pink-700 dark:text-pink-300">
+                            @{replyTarget?.username ?? replyToUsername}
+                        </span>
+                        <span className="text-muted-foreground">Tag otomatis ke bubble yang dibalas (boleh dihapus di teks jika perlu).</span>
+                    </div>
+                )}
+
+                {socialPlatform === 'instagram' && !isInternalMode && threadUsernames.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="text-muted-foreground">Tag tambahan (opsional, maks {maxExtraTags}):</span>
+                        {threadUsernames
+                            .filter((username) => username !== replyToUsername)
+                            .map((username) => (
+                                <button
+                                    key={username}
+                                    type="button"
+                                    onClick={() => toggleExtraTag(username)}
+                                    className={`rounded-full border px-2 py-0.5 transition-colors ${
+                                        extraTags.includes(username)
+                                            ? 'bg-pink-500/15 border-pink-500/40 text-pink-700 dark:text-pink-300'
+                                            : 'bg-muted/40 text-muted-foreground hover:bg-muted'
+                                    }`}
+                                >
+                                    @{username}
+                                </button>
+                            ))}
+                    </div>
+                )}
+
+                {socialPlatform === 'instagram' && !isInternalMode && data.response_message.length > 0 && /(incoming-reports\/|\b[A-Z]{1,3}-\d{4}\/\d{4,6}\/[A-Z0-9]+\b|```|<\/?[a-z][^>]*>)/i.test(data.response_message) && (
+                    <p role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+                        Teks berisi path/nomor tiket atau markup internal. Hapus sebelum mengirim; server akan menolak balasan publik seperti ini.
+                    </p>
+                )}
+                <Textarea
+                    ref={textareaRef}
+                    id="reply-message"
+                    rows={4}
+                    disabled={isDisabledMode || processing}
+                    className="w-full min-w-0 text-base sm:text-sm"
+                    placeholder={
+                        isInternalMode
+                            ? 'Tuliskan catatan internal untuk riwayat penanganan laporan...'
+                            : 'Tuliskan pesan tanggapan yang akan dikirimkan kepada pelapor...'
+                    }
+                    value={data.response_message}
+                    onChange={(e) => handleChange(e.target.value)}
+                    onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                            e.preventDefault();
+                            handleSubmit();
                         }
-                        value={data.response_message}
-                        onChange={(e) => handleChange(e.target.value)}
-                        onKeyDown={(e) => {
-                            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                                e.preventDefault();
-                                handleSubmit();
-                            }
-                        }}
-                    />
-                    <TooltipProvider>
-                        <Tooltip>
-                            <TooltipTrigger asChild>
-                                <span className="shrink-0">
-                                    <Button
-                                        type="button"
-                                        size="icon"
-                                        variant={isInternalMode ? 'secondary' : 'default'}
-                                        aria-label={isInternalMode ? 'Simpan sebagai catatan internal' : 'Kirim ke pelapor'}
-                                        disabled={isDisabledMode || processing || data.response_message.trim() === ''}
-                                        onClick={handleSubmit}
-                                        className="size-10"
-                                    >
-                                        {processing ? (
-                                            <LoaderCircle className="size-4 animate-spin" />
-                                        ) : isInternalMode ? (
-                                            <Lock className="size-4" />
-                                        ) : (
-                                            <Send className="size-4" />
-                                        )}
-                                    </Button>
-                                </span>
-                            </TooltipTrigger>
-                            <TooltipContent>
-                                <p>
-                                    {isDisabledMode
-                                        ? 'Anda tidak berhak mengirim balasan'
-                                        : isInternalMode
-                                          ? 'Simpan sebagai catatan internal'
-                                          : 'Kirim ke pelapor'}
-                                </p>
-                            </TooltipContent>
-                        </Tooltip>
-                    </TooltipProvider>
-                </div>
+                    }}
+                />
                 {errors.response_message && (
                     <p role="alert" className="text-destructive text-xs">
                         {errors.response_message}
@@ -493,30 +658,44 @@ export function IncomingReportsReplyForm({
                         </Button>
                     </>
                 ) : (
-                    <Button
-                        type="button"
-                        variant={isInternalMode ? 'secondary' : 'default'}
-                        className="w-full sm:w-auto"
-                        onClick={handleSubmit}
-                        disabled={isDisabledMode || processing || data.response_message.trim() === ''}
-                    >
-                        {processing ? (
-                            <>
-                                <LoaderCircle className="mr-2 size-4 animate-spin" />
-                                {isInternalMode ? 'Menyimpan...' : 'Mengirim...'}
-                            </>
-                        ) : isInternalMode ? (
-                            <>
+                    <>
+                        {!isInternalMode && !isDisabledMode && (
+                            <Button
+                                type="button"
+                                variant="secondary"
+                                className="w-full sm:w-auto"
+                                onClick={handleSaveInternalNote}
+                                disabled={processing || data.response_message.trim() === ''}
+                            >
                                 <Lock className="mr-2 size-4" />
-                                Simpan sebagai catatan internal
-                            </>
-                        ) : (
-                            <>
-                                <Send className="mr-2 size-4" />
-                                Kirim Balasan
-                            </>
+                                Simpan catatan internal
+                            </Button>
                         )}
-                    </Button>
+                        <Button
+                            type="button"
+                            variant={isInternalMode ? 'secondary' : 'default'}
+                            className="w-full sm:w-auto"
+                            onClick={handleSubmit}
+                            disabled={isDisabledMode || processing || data.response_message.trim() === ''}
+                        >
+                            {processing ? (
+                                <>
+                                    <LoaderCircle className="mr-2 size-4 animate-spin" />
+                                    {isInternalMode ? 'Menyimpan...' : 'Mengirim...'}
+                                </>
+                            ) : isInternalMode ? (
+                                <>
+                                    <Lock className="mr-2 size-4" />
+                                    Simpan sebagai catatan internal
+                                </>
+                            ) : (
+                                <>
+                                    <Send className="mr-2 size-4" />
+                                    Kirim ke pelapor
+                                </>
+                            )}
+                        </Button>
+                    </>
                 )}
             </div>
         </div>

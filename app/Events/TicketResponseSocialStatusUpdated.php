@@ -5,6 +5,7 @@ namespace App\Events;
 use App\Models\SocialReplyDelivery;
 use App\Models\Ticket;
 use App\Services\Social\DeliveryStatus;
+use App\Support\TicketResponsePayload;
 use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PresenceChannel;
@@ -45,10 +46,13 @@ class TicketResponseSocialStatusUpdated implements ShouldBroadcastNow
     {
         $status = DeliveryStatus::value($this->delivery) ?? (string) $this->delivery->status;
 
+        $response = $this->delivery->ticketResponse;
+
         return [
             'ticket_id' => $this->ticket->id,
             'ticket_number' => $this->ticket->ticket_number,
             'response_id' => $this->delivery->ticket_response_id,
+            'delivery_state' => $response !== null ? TicketResponsePayload::deliveryState($response) : null,
             'social_delivery' => [
                 'id' => $this->delivery->id,
                 'platform' => $this->delivery->platform,

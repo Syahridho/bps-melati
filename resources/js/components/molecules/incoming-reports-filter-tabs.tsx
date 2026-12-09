@@ -8,9 +8,17 @@ interface IncomingReportsFilterTabsProps {
     onFilterChange: (tab: FilterTab) => void;
     /** Tab "Tanpa PIC Aktif" tidak relevan di Laporan Saya. */
     showTanpaPic?: boolean;
+    /** Tab "Internal Belum Terkirim" khusus halaman Laporan Masuk. */
+    showInternalUnsent?: boolean;
 }
 
-export function IncomingReportsFilterTabs({ currentFilter, counts, onFilterChange, showTanpaPic = true }: IncomingReportsFilterTabsProps) {
+export function IncomingReportsFilterTabs({
+    currentFilter,
+    counts,
+    onFilterChange,
+    showTanpaPic = true,
+    showInternalUnsent = true,
+}: IncomingReportsFilterTabsProps) {
     const filterTabs: { key: FilterTab; label: string; count?: number }[] = [
         { key: 'semua', label: 'Semua', count: counts.semua },
         { key: 'belum_dibaca', label: 'Belum Dibaca', count: counts.belum_dibaca },
@@ -21,6 +29,9 @@ export function IncomingReportsFilterTabs({ currentFilter, counts, onFilterChang
         { key: 'respon_substantif', label: 'Respon Substantif', count: counts.respon_substantif },
         { key: 'berkadar_pengawasan', label: 'Berkadar Pengawasan', count: counts.berkadar_pengawasan },
         { key: 'ditandai', label: 'Ditandai', count: counts.ditandai },
+        ...(showInternalUnsent
+            ? [{ key: 'internal_unsent' as FilterTab, label: 'Internal Belum Terkirim', count: counts.internal_unsent ?? 0 }]
+            : []),
         ...(showTanpaPic
             ? [
                   { key: 'tanpa_pic_kosong' as FilterTab, label: 'Tanpa PIC', count: counts.tanpa_pic_kosong },

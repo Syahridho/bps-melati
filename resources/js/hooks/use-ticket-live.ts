@@ -84,6 +84,7 @@ export function useTicketLive({ ticket, user, showReplyForm, onCompleted }: Opti
                                     ...r,
                                     delivered_at: r.delivered_at ?? response.sent_at ?? response.created_at ?? new Date().toISOString(),
                                     delivered_by: r.delivered_by ?? response.user_name,
+                                    delivery_state: 'sent' as const,
                                 }
                               : r,
                       )
@@ -116,6 +117,7 @@ export function useTicketLive({ ticket, user, showReplyForm, onCompleted }: Opti
                               email_sent_at: event.email_sent_at ?? null,
                               email_failed_at: event.email_failed_at ?? null,
                               email_error: event.email_error ?? null,
+                              delivery_state: event.delivery_state ?? r.delivery_state,
                           }
                         : r,
                 ),
@@ -128,6 +130,7 @@ export function useTicketLive({ ticket, user, showReplyForm, onCompleted }: Opti
                         ? {
                               ...r,
                               social_delivery: event.social_delivery,
+                              delivery_state: event.delivery_state ?? r.delivery_state,
                           }
                         : r,
                 ),

@@ -18,6 +18,7 @@ class AssignDutyScheduleRequest extends FormRequest
     {
         return [
             'date' => ['required', 'date_format:Y-m-d'],
+            'schedule_id' => ['nullable', 'integer'],
             'user_id' => ['required', 'integer', 'exists:users,id'],
             'note' => ['nullable', 'string', 'max:255'],
             'confirm_pending' => ['nullable', 'boolean'],

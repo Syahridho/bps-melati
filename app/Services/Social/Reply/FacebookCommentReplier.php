@@ -2,6 +2,7 @@
 
 namespace App\Services\Social\Reply;
 
+use App\Services\Social\MetaTokenService;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -16,11 +17,31 @@ class FacebookCommentReplier implements SocialCommentReplier
 
     public function reply(string $externalCommentId, string $message): ReplyResult
     {
-        $token = trim((string) config('services.meta.page_token', ''));
-        if ($token === '') {
+        $rawConfigured = trim((string) config('services.meta.page_token', ''));
+        if ($rawConfigured === '') {
             return ReplyResult::fail(
                 errorMessage: 'Token akses Meta belum dikonfigurasi.',
                 errorCode: 'missing_token',
+                retryable: false,
+            );
+        }
+
+        $pageId = trim((string) config('services.meta.page_id', ''));
+        $tokenService = app(MetaTokenService::class);
+        $token = $tokenService->resolvePageToken($pageId);
+        $tokenType = 'PAGE';
+
+        if ($token === null) {
+            Log::warning('Page Access Token Facebook tidak dapat diselesaikan dari token Meta yang ada.', [
+                'platform' => 'facebook',
+                'page_id' => $pageId !== '' ? $pageId : null,
+                'target_external_id' => trim($externalCommentId),
+                'token_type' => 'USER',
+            ]);
+
+            return ReplyResult::fail(
+                errorMessage: 'Gagal mendapatkan Page Access Token untuk membalas komentar Facebook. Periksa izin pages_show_list dan pages_manage_engagement lalu hubungkan ulang.',
+                errorCode: 'missing_page_token',
                 retryable: false,
             );
         }
@@ -34,14 +55,12 @@ class FacebookCommentReplier implements SocialCommentReplier
             );
         }
 
-        // Versi Graph API harus sama dengan yang dipakai FacebookCommentFetcher.
         $version = trim((string) config('services.meta.graph_version', 'v19.0'));
         $timeout = max(5, (int) config('services.social_import.reply.timeout', 15));
         $connectTimeout = max(2, (int) config('services.social_import.reply.connect_timeout', 5));
 
-        // Catatan: komentar Facebook dibalas lewat endpoint /comments (bukan /replies
-        // seperti Instagram), dan ID komentar dipakai apa adanya: {post-id}_{comment-id}.
-        $url = "https://graph.facebook.com/{$version}/{$externalCommentId}/comments";
+        $endpoint = "/{$externalCommentId}/comments";
+        $url = "https://graph.facebook.com/{$version}{$endpoint}";
 
         try {
             $response = Http::withToken($token)
@@ -54,7 +73,9 @@ class FacebookCommentReplier implements SocialCommentReplier
         } catch (ConnectionException $e) {
             Log::warning('Koneksi ke Facebook Graph API timeout/terputus saat membalas komentar.', [
                 'platform' => 'facebook',
+                'endpoint' => $endpoint,
                 'target_external_id' => $externalCommentId,
+                'token_type' => $tokenType,
                 'error' => $e->getMessage(),
             ]);
 
@@ -66,7 +87,9 @@ class FacebookCommentReplier implements SocialCommentReplier
         } catch (\Throwable $e) {
             Log::warning('Gagal mengirim balasan komentar Facebook.', [
                 'platform' => 'facebook',
+                'endpoint' => $endpoint,
                 'target_external_id' => $externalCommentId,
+                'token_type' => $tokenType,
                 'error' => $e->getMessage(),
             ]);
 
@@ -90,23 +113,36 @@ class FacebookCommentReplier implements SocialCommentReplier
             return ReplyResult::ok($replyId);
         }
 
-        return $this->mapErrorResponse($externalCommentId, $response);
+        return $this->mapErrorResponse($endpoint, $externalCommentId, $tokenType, $response, $tokenService, $pageId);
     }
 
-    private function mapErrorResponse(string $externalCommentId, Response $response): ReplyResult
-    {
+    private function mapErrorResponse(
+        string $endpoint,
+        string $externalCommentId,
+        string $tokenType,
+        Response $response,
+        MetaTokenService $tokenService,
+        string $pageId,
+    ): ReplyResult {
         $status = $response->status();
         $error = (array) $response->json('error', []);
         $code = isset($error['code']) ? (string) $error['code'] : (string) $status;
         $subcode = isset($error['error_subcode']) ? (int) $error['error_subcode'] : null;
+        $errorType = isset($error['type']) ? (string) $error['type'] : null;
+        $fbtraceId = isset($error['fbtrace_id']) ? (string) $error['fbtrace_id'] : null;
         $rawMessage = (string) ($error['message'] ?? '');
 
         Log::warning('Facebook Graph API menolak balasan komentar.', [
             'platform' => 'facebook',
+            'endpoint' => $endpoint,
             'target_external_id' => $externalCommentId,
+            'token_type' => $tokenType,
             'http_status' => $status,
-            'graph_code' => $code,
-            'graph_subcode' => $subcode,
+            'code' => $code,
+            'error_subcode' => $subcode,
+            'type' => $errorType,
+            'fbtrace_id' => $fbtraceId,
+            'message' => $rawMessage,
         ]);
 
         // Rate limit atau gangguan sementara server Meta (retryable).
@@ -118,19 +154,21 @@ class FacebookCommentReplier implements SocialCommentReplier
             );
         }
 
-        // Token tidak valid atau kedaluwarsa.
+        // Token tidak valid atau kedaluwarsa -> invalidasi cache Page token.
         if ($status === 401 || (int) $code === 190) {
+            $tokenService->forgetPageToken($pageId);
+
             return ReplyResult::fail(
-                errorMessage: 'Token akses Meta tidak valid atau sudah kedaluwarsa.',
+                errorMessage: 'Token akses Meta tidak valid atau sudah kedaluwarsa. Silakan hubungkan ulang.',
                 errorCode: $code,
                 retryable: false,
             );
         }
 
-        // Izin tidak mencukupi (butuh pages_manage_engagement pada Page Access Token).
-        if ($status === 403 || in_array((int) $code, [10, 200], true)) {
+        // Izin/kapabilitas tidak mencukupi (kode 3, 10, 200, atau HTTP 403) -> permanen.
+        if ($status === 403 || in_array((int) $code, [3, 10, 200], true)) {
             return ReplyResult::fail(
-                errorMessage: 'Izin aplikasi Meta tidak mencukupi untuk membalas komentar Facebook (perlu pages_manage_engagement).',
+                errorMessage: 'Aplikasi/token tidak punya izin membalas komentar Facebook. Hubungkan ulang dengan izin pages_manage_engagement.',
                 errorCode: $code,
                 retryable: false,
             );
@@ -148,14 +186,14 @@ class FacebookCommentReplier implements SocialCommentReplier
             || str_contains($lower, 'not allowed')
         ) {
             return ReplyResult::fail(
-                errorMessage: 'Komentar tidak dapat dibalas (mungkin sudah dihapus atau tidak lagi tersedia).',
+                errorMessage: 'Komentar Facebook tidak dapat dibalas (mungkin sudah dihapus atau tidak lagi tersedia).',
                 errorCode: $code,
                 retryable: false,
             );
         }
 
         return ReplyResult::fail(
-            errorMessage: 'Gagal membalas komentar Facebook (kode '.$code.').',
+            errorMessage: 'Gagal membalas komentar Facebook: '.($rawMessage !== '' ? $rawMessage : 'respons tidak dikenal dari Meta.'),
             errorCode: $code,
             retryable: false,
         );

@@ -1,5 +1,6 @@
 import { ActiveFilterBar } from '@/components/molecules/active-filter-bar';
 import { ChannelFilter } from '@/components/molecules/channel-filter';
+import { DeliveryHealthBanner } from '@/components/molecules/delivery-health-banner';
 import { IncomingReportsFilterTabs } from '@/components/molecules/incoming-reports-filter-tabs';
 import { Pagination } from '@/components/molecules/pagination';
 import { ReportListToolbar } from '@/components/molecules/report-list-toolbar';
@@ -16,8 +17,7 @@ import { type IncomingReportsProps } from '@/types/incoming-reports';
 import { Head, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
-interface IncomingReportsViewProps {
-    /** `my-reports` memakai komponen yang sama, tetapi route, judul, empty state, dan tautan detailnya berbeda. */
+export interface ReportListViewProps {
     mode?: 'incoming' | 'my-reports';
 }
 
@@ -34,8 +34,8 @@ const PAGE_TEXT = {
     },
 } as const;
 
-export default function IncomingReportsView({ mode = 'incoming' }: IncomingReportsViewProps) {
-    const { auth, tickets, filters, counts, activeAssignmentMode, channels = [] } = usePage<IncomingReportsProps>().props;
+export default function ReportListView({ mode = 'incoming' }: ReportListViewProps) {
+    const { auth, tickets, filters, counts, activeAssignmentMode, channels = [], delivery_health } = usePage<IncomingReportsProps>().props;
     const routePrefix = auth.user.role === 'admin' ? 'dashboard.admin' : 'dashboard.operator';
     const isMyReports = mode === 'my-reports';
 
@@ -88,6 +88,8 @@ export default function IncomingReportsView({ mode = 'incoming' }: IncomingRepor
         <AdminPage breadcrumbs={[{ title, href: route(routeName) }]}>
             <Head title={title} />
             <div className="space-y-6">
+                <DeliveryHealthBanner health={delivery_health} />
+
                 <div>
                     <h2 className="text-xl font-bold tracking-tight">{title}</h2>
                     <p className="text-muted-foreground text-sm">{description}</p>
@@ -112,6 +114,7 @@ export default function IncomingReportsView({ mode = 'incoming' }: IncomingRepor
                         counts={counts}
                         onFilterChange={handleFilterChange}
                         showTanpaPic={!isMyReports}
+                        showInternalUnsent={!isMyReports}
                     />
 
                     {entries.length === 0 ? (
@@ -123,6 +126,12 @@ export default function IncomingReportsView({ mode = 'incoming' }: IncomingRepor
                                     incomingHref={route(`${routePrefix}.incoming-reports.index`)}
                                     onResetFilters={handleResetFilters}
                                 />
+                            ) : filters.filter === 'tanpa_pic_kosong' ? (
+                                <p className="text-sm">Semua laporan sudah memiliki PIC</p>
+                            ) : filters.filter === 'tanpa_pic' ? (
+                                <p className="text-sm">Tidak ada laporan dengan PIC nonaktif</p>
+                            ) : filters.filter === 'internal_unsent' ? (
+                                <p className="text-sm">Tidak ada laporan dengan catatan internal yang belum terkirim</p>
                             ) : (
                                 <p className="text-sm">Tidak ada laporan pada rentang ini</p>
                             )}

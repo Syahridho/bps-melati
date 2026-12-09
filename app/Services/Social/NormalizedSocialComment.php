@@ -15,8 +15,9 @@ final class NormalizedSocialComment implements \ArrayAccess, \JsonSerializable
         public readonly ?string $authorName,
         public readonly string $content,
         public readonly Carbon $occurredAt,
-    ) {
-    }
+        /** ID komentar induk untuk balasan Instagram (null untuk top-level). */
+        public readonly ?string $parentCommentId = null,
+    ) {}
 
     /**
      * Format seragam yang diminta spec: external_id, text, author, url, published_at.
@@ -35,6 +36,7 @@ final class NormalizedSocialComment implements \ArrayAccess, \JsonSerializable
             'platform' => $this->platform,
             'external_parent_id' => $this->externalParentId,
             'external_author_handle' => $this->externalAuthorHandle,
+            'parent_comment_id' => $this->parentCommentId,
             'content' => $this->content,
             'occurred_at' => $this->occurredAt,
         ];

@@ -6,9 +6,11 @@ use App\Enums\CommentSkipReason;
 use App\Events\TicketCreated;
 use App\Models\Channel;
 use App\Models\CommentImportRun;
+use App\Models\InstagramThread;
 use App\Models\Setting;
 use App\Models\SocialReplyDelivery;
 use App\Models\Ticket;
+use App\Models\TicketResponse;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\NewReportNotificationService;
@@ -43,12 +45,14 @@ class SocialCommentImporter
     /**
      * Jalankan impor penuh untuk satu platform dengan Redis lock dan pencatatan CommentImportRun.
      */
-    public function runPlatform(string $platform, ?User $triggeredBy = null): CommentImportRun
+    public function runPlatform(string $platform, ?User $triggeredBy = null, string $triggerSource = 'manual'): CommentImportRun
     {
         $lock = Cache::lock(self::lockKey($platform), CommentImportRun::LOCK_TIMEOUT_SECONDS);
         if (! $lock->get()) {
             throw new \RuntimeException("Impor {$this->platformLabel($platform)} sedang berjalan.");
         }
+
+        $triggerSource = $triggerSource === 'schedule' ? 'schedule' : 'manual';
 
         $run = CommentImportRun::query()
             ->where('platform', $platform)
@@ -61,7 +65,10 @@ class SocialCommentImporter
                 'platform' => $platform,
                 'status' => 'running',
                 'started_at' => now(),
-                'triggered_by' => $triggeredBy !== null ? 'user:'.$triggeredBy->id : 'cli',
+                'triggered_by' => $triggeredBy !== null
+                    ? 'user:'.$triggeredBy->id
+                    : ($triggerSource === 'schedule' ? 'scheduler' : 'cli'),
+                'trigger_source' => $triggerSource,
                 'user_id' => $triggeredBy?->id,
             ]);
         }
@@ -77,7 +84,23 @@ class SocialCommentImporter
             $since = $this->parseCursor(Setting::get($cursorKey));
 
             $comments = $fetcher->fetchNewComments($since);
-            $stats = $this->importWithStats($platform, $channel, $comments, $since);
+            $stats = $this->importWithStats($platform, $channel, $comments, $since, importRunId: $run->id);
+
+            $threadReplies = (int) ($stats['thread_replies'] ?? 0);
+
+            if ($platform === 'instagram') {
+                $threadStats = app(InstagramThreadSyncService::class)->syncOpenThreads();
+                $syncedTotal = (int) ($threadStats['own_synced'] ?? 0) + (int) ($threadStats['other_synced'] ?? 0);
+                $stats['fetched'] = (int) ($stats['fetched'] ?? 0) + (int) ($threadStats['fetched'] ?? 0);
+                $stats['created'] = (int) ($stats['created'] ?? 0) + $syncedTotal;
+                $threadReplies += (int) ($threadStats['other_synced'] ?? 0);
+                if (($threadStats['own_synced'] ?? 0) > 0) {
+                    $reasons = $stats['skipped_reasons'] ?? [];
+                    $reasons[CommentSkipReason::OwnReply->value] = ($reasons[CommentSkipReason::OwnReply->value] ?? 0) + $threadStats['own_synced'];
+                    $stats['skipped_reasons'] = $reasons;
+                    $stats['skipped'] = (int) ($stats['skipped'] ?? 0) + (int) $threadStats['own_synced'];
+                }
+            }
 
             $latest = $since;
             foreach ($comments as $comment) {
@@ -87,6 +110,16 @@ class SocialCommentImporter
             }
             Setting::set($cursorKey, ($latest ?? now())->toIso8601String());
 
+            // Proses schedule yang tidak mengambil komentar baru tidak perlu membanjiri tabel riwayat.
+            if ($triggerSource === 'schedule' && (int) $stats['fetched'] === 0 && (int) $stats['created'] === 0) {
+                $run->delete();
+                CommentImportRun::invalidateSummaryCache();
+
+                return $run;
+            }
+
+            $classifications = $stats['classifications'] ?? [];
+
             $run->update([
                 'status' => 'success',
                 'finished_at' => now(),
@@ -94,7 +127,12 @@ class SocialCommentImporter
                 'created' => $stats['created'],
                 'skipped' => $stats['skipped'],
                 'skipped_reasons' => $stats['skipped_reasons'],
+                'pengaduan_count' => (int) ($classifications['pengaduan'] ?? 0),
+                'aspirasi_count' => (int) ($classifications['aspirasi'] ?? 0),
+                'permintaan_informasi_count' => (int) ($classifications['permintaan_informasi'] ?? 0),
+                'thread_reply_count' => $threadReplies,
             ]);
+            CommentImportRun::invalidateSummaryCache();
         } catch (\Throwable $e) {
             Log::error('Impor komentar sosial gagal.', [
                 'platform' => $platform,
@@ -106,6 +144,7 @@ class SocialCommentImporter
                 'finished_at' => now(),
                 'error_message' => Str::limit($e->getMessage(), 1000),
             ]);
+            CommentImportRun::invalidateSummaryCache();
         } finally {
             $lock->release();
         }
@@ -115,17 +154,39 @@ class SocialCommentImporter
 
     /**
      * @param  list<NormalizedSocialComment>  $comments
-     * @return array{fetched: int, created: int, skipped: int, skipped_reasons: array<string, int>}
+     * @return array{
+     *     fetched: int,
+     *     created: int,
+     *     skipped: int,
+     *     skipped_reasons: array<string, int>,
+     *     classifications: array{pengaduan: int, aspirasi: int, permintaan_informasi: int},
+     *     thread_replies: int
+     * }
      */
-    public function importWithStats(string $platform, Channel $channel, array $comments, ?Carbon $since = null): array
-    {
+    public function importWithStats(
+        string $platform,
+        Channel $channel,
+        array $comments,
+        ?Carbon $since = null,
+        ?Carbon $until = null,
+        bool $isBackfill = false,
+        bool $skipExisting = true,
+        ?int $importRunId = null,
+    ): array {
         $skippedReasons = [];
         $recordSkip = function (CommentSkipReason $reason) use (&$skippedReasons): void {
             $key = $reason->value;
             $skippedReasons[$key] = ($skippedReasons[$key] ?? 0) + 1;
         };
 
-        $createdTickets = NewReportNotificationService::withoutNotifications(function () use ($platform, $channel, $comments, $since, $recordSkip): array {
+        $classifications = [
+            'pengaduan' => 0,
+            'aspirasi' => 0,
+            'permintaan_informasi' => 0,
+        ];
+        $threadReplies = 0;
+
+        $createdTickets = NewReportNotificationService::withoutNotifications(function () use ($platform, $channel, $comments, $since, $until, $isBackfill, $skipExisting, $importRunId, $recordSkip, &$classifications, &$threadReplies): array {
             $createdTickets = [];
 
             foreach ($comments as $comment) {
@@ -135,7 +196,13 @@ class SocialCommentImporter
                     continue;
                 }
 
-                if ($since !== null && $comment->occurredAt->lessThanOrEqualTo($since)) {
+                if ($since !== null && $comment->occurredAt->lessThan($since)) {
+                    $recordSkip(CommentSkipReason::Duplicate);
+
+                    continue;
+                }
+
+                if ($until !== null && $comment->occurredAt->greaterThan($until)) {
                     $recordSkip(CommentSkipReason::Duplicate);
 
                     continue;
@@ -159,7 +226,7 @@ class SocialCommentImporter
 
                 // Dedupe cepat via Redis (TTL 90 hari) dengan kunci sumber "platform:external_id".
                 $dedupeKey = 'social_import:dedupe:'.md5($platform.':'.$comment->externalId);
-                if (! Cache::add($dedupeKey, true, now()->addDays(90))) {
+                if ($skipExisting && ! Cache::add($dedupeKey, true, now()->addDays(90))) {
                     // Kunci sudah ada di cache: anggap duplikat, tapi tetap cek DB untuk keamanan.
                     if (Ticket::query()
                         ->where('channel_id', $channel->id)
@@ -171,11 +238,26 @@ class SocialCommentImporter
                     }
                 }
 
-                if (Ticket::query()
+                if (Ticket::withTrashed()
                     ->where('channel_id', $channel->id)
                     ->where('external_id', $comment->externalId)
-                    ->exists()) {
+                    ->exists()
+                    || ($platform === 'instagram' && TicketResponse::query()->where('ig_comment_id', $comment->externalId)->exists())) {
                     $recordSkip(CommentSkipReason::Duplicate);
+
+                    continue;
+                }
+
+                // Satu tiket per thread Instagram: komentar balasan (memiliki parentCommentId)
+                // langsung dilampirkan sebagai balasan_pelapor pada tiket akar, TANPA filter klasifikasi
+                // dan TANPA membuat tiket baru.
+                if ($platform === 'instagram' && filled($comment->parentCommentId)) {
+                    $attached = app(InstagramThreadSyncService::class)->attachReplyToRoot($channel, $comment, $isBackfill);
+                    if ($attached === null) {
+                        $recordSkip(CommentSkipReason::Duplicate);
+                    } else {
+                        $threadReplies++;
+                    }
 
                     continue;
                 }
@@ -208,7 +290,7 @@ class SocialCommentImporter
                 }
 
                 try {
-                    $ticket = $this->createTicket($platform, $channel, $comment, (string) $result['jenis']);
+                    $ticket = $this->createTicket($platform, $channel, $comment, (string) $result['jenis'], $isBackfill, $importRunId);
                 } catch (QueryException $e) {
                     // Race condition: unique index (channel_id, external_id) menang.
                     if ($this->isUniqueViolation($e)) {
@@ -218,6 +300,11 @@ class SocialCommentImporter
                     }
 
                     throw $e;
+                }
+
+                $ticketClassification = (string) $ticket->classification;
+                if (array_key_exists($ticketClassification, $classifications)) {
+                    $classifications[$ticketClassification]++;
                 }
 
                 $this->cacheTicket($ticket);
@@ -245,9 +332,10 @@ class SocialCommentImporter
         });
 
         $createdCount = count($createdTickets);
-        $pushSent = $createdCount > 0
-            ? $this->notifier->notifyBatch($this->platformLabel($platform), $createdTickets)
-            : 0;
+        $pushSent = 0;
+        if ($createdCount > 0 && ! $isBackfill) {
+            $pushSent = $this->notifier->notifyBatch($this->platformLabel($platform), $createdTickets);
+        }
 
         Log::info('Ringkasan impor komentar sosial.', [
             'platform' => $platform,
@@ -262,12 +350,14 @@ class SocialCommentImporter
             'created' => $createdCount,
             'skipped' => array_sum($skippedReasons),
             'skipped_reasons' => $skippedReasons,
+            'classifications' => $classifications,
+            'thread_replies' => $threadReplies,
         ];
     }
 
-    private function createTicket(string $platform, Channel $channel, NormalizedSocialComment $comment, ?string $classification = null): Ticket
+    private function createTicket(string $platform, Channel $channel, NormalizedSocialComment $comment, ?string $classification = null, bool $isBackfill = false, ?int $importRunId = null): Ticket
     {
-        $period = now()->format('Y-m');
+        $period = $isBackfill ? $comment->occurredAt->format('Y-m') : now()->format('Y-m');
         $classification = $classification ?: (string) config('services.social_import.default_classification', 'pengaduan');
         $generated = Ticket::generateTicketNumber(
             $classification,
@@ -276,7 +366,22 @@ class SocialCommentImporter
 
         $platformLabel = $this->platformLabel($platform);
 
-        return $this->assignmentService->createTicket([
+        $igRootId = $platform === 'instagram'
+            ? (blank($comment->parentCommentId) ? $comment->externalId : $comment->parentCommentId)
+            : null;
+        $igThreadId = null;
+        if ($platform === 'instagram' && $igRootId !== null) {
+            $igThread = InstagramThread::query()->firstOrCreate(
+                ['top_level_comment_id' => $igRootId],
+                [
+                    'media_id' => $comment->externalParentId,
+                    'own_username' => ltrim((string) config('services.meta.ig_username', ''), '@') ?: null,
+                ]
+            );
+            $igThreadId = $igThread->id;
+        }
+
+        $ticket = $this->assignmentService->createTicket([
             'ticket_number' => $generated['ticket_number'],
             'period' => $period,
             'sequence' => $generated['sequence'],
@@ -293,13 +398,91 @@ class SocialCommentImporter
             'status' => 'baru',
             'is_read' => false,
             'source_app' => 'social_'.$platform,
+            'is_backfill' => $isBackfill,
+            'import_run_id' => $importRunId,
             'created_by' => null,
             'external_id' => $comment->externalId,
             'external_parent_id' => $comment->externalParentId,
+            'media_id' => $comment->externalParentId,
             'external_permalink' => $comment->externalPermalink,
             'external_occurred_at' => $comment->occurredAt,
             'external_author_handle' => $comment->externalAuthorHandle,
-        ], "Ditugaskan otomatis (Round Robin, Import {$platformLabel})");
+            'ig_comment_id' => $platform === 'instagram' ? $comment->externalId : null,
+            'ig_parent_id' => $platform === 'instagram' ? $comment->parentCommentId : null,
+            'ig_root_comment_id' => $igRootId,
+            'instagram_thread_id' => $igThreadId,
+            'ig_username' => $platform === 'instagram' ? $comment->externalAuthorHandle : null,
+        ], $isBackfill ? "Impor historis ({$platformLabel})" : "Ditugaskan otomatis (Round Robin, Import {$platformLabel})");
+
+        if ($isBackfill) {
+            // Gunakan tanggal komentar asli sebagai tanggal laporan tanpa menyentuh last_staff_response_at
+            // agar auto-close tidak menutup massal laporan historis berstatus 'baru'.
+            $ticket->forceFill([
+                'created_at' => $comment->occurredAt,
+                'updated_at' => $comment->occurredAt,
+            ])->saveQuietly();
+        }
+
+        return $ticket;
+    }
+
+    private function ensureInstagramRootTicket(Channel $channel, string $rootId, ?string $mediaId): void
+    {
+        $rootId = trim($rootId);
+        if ($rootId === '') {
+            return;
+        }
+
+        $exists = Ticket::query()
+            ->where('channel_id', $channel->id)
+            ->where('ig_comment_id', $rootId)
+            ->exists();
+        if ($exists) {
+            return;
+        }
+
+        $fetcher = $this->resolveFetcher('instagram');
+        $data = $fetcher->fetchComment($rootId);
+        if (! is_array($data)) {
+            return;
+        }
+
+        $content = trim((string) ($data['text'] ?? ''));
+        if ($content === '') {
+            return;
+        }
+
+        $rules = app(RuleRepository::class)->rules();
+        $classifier = app(CommentClassifier::class);
+        $result = $classifier->classify($content, $rules);
+        $classification = $result['jenis'] ?? null;
+        if ($classification === null) {
+            // Tetap simpan root sebagai laporan agar balasan punya induk,
+            // memakai klasifikasi bawaan bila konten root tidak lolos aturan.
+            $classification = (string) config('services.social_import.default_classification', 'permintaan_informasi');
+        }
+
+        $username = isset($data['username']) ? ltrim(trim((string) $data['username']), '@') : null;
+
+        try {
+            $rootComment = new NormalizedSocialComment(
+                platform: 'instagram',
+                externalId: $rootId,
+                externalParentId: $mediaId,
+                externalPermalink: null,
+                externalAuthorHandle: $username,
+                authorName: $username,
+                content: $content,
+                occurredAt: now(),
+                parentCommentId: null,
+            );
+
+            $this->createTicket('instagram', $channel, $rootComment, (string) $classification);
+        } catch (QueryException $e) {
+            if (! $this->isUniqueViolation($e)) {
+                throw $e;
+            }
+        }
     }
 
     private function platformLabel(string $platform): string

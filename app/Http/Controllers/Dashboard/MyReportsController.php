@@ -85,6 +85,9 @@ class MyReportsController extends Controller
             $tickets = $fetchTickets();
         }
 
+        // Pastikan path pagination selalu mengikuti route aktif.
+        $tickets->withPath($request->url());
+
         // Agregat tab mengikuti rentang tanggal, kanal, dan PIC, bukan search/tab aktif.
         $countParams = ['tab_counts', 'assigned_to' => $user->id, 'from' => $filter->from, 'to' => $filter->to, 'channels' => $filter->channels];
         $fetchCounts = function () use ($filter, $user) {

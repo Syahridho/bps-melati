@@ -1,22 +1,22 @@
+import { resolveNavContext } from '@/lib/resolve-nav-context';
+
 interface BackTargetInput {
     from?: string | null;
     url: string;
     routePrefix: string;
+    ticket?: {
+        status?: string | null;
+        assigned_to?: number | null;
+    } | null;
+    currentUserId?: number | null;
 }
 
-export function resolveBackTarget({ from, url, routePrefix }: BackTargetInput) {
-    if (from !== 'my-reports') {
-        return { href: route(`${routePrefix}.incoming-reports.index`), label: 'Laporan Masuk' };
-    }
-
-    // kembali ke Laporan Saya dengan filter/pagination yang tadi dipakai
-    const params = new URLSearchParams(url.split('?')[1] ?? '');
-    params.delete('origin');
-    const base = route(`${routePrefix}.my-reports.index`);
-    const queryString = params.toString();
+export function resolveBackTarget({ from, url, routePrefix, ticket, currentUserId }: BackTargetInput) {
+    const role = routePrefix === 'dashboard.admin' ? 'admin' : 'operator';
+    const ctx = resolveNavContext({ url, role, from, ticket, currentUserId });
 
     return {
-        href: queryString !== '' ? `${base}?${queryString}` : base,
-        label: 'Laporan Saya',
+        href: ctx.backHref,
+        label: ctx.backLabel,
     };
 }

@@ -1,3 +1,5 @@
+import { type ReplyQuoteInfo } from '@/types/incoming-reports';
+
 export type TicketClassification = 'pengaduan' | 'aspirasi' | 'permintaan_informasi';
 export type TicketStatus = 'baru' | 'respon_awal' | 'respon_substantif' | 'selesai';
 
@@ -33,14 +35,27 @@ export interface DeliveredResponseInfo {
 
 export interface TicketResponseEntry {
     id: number;
+    ticket_id?: number;
+    is_other_ticket?: boolean;
+    target_username?: string | null;
+    target_ticket_number?: string | null;
+    target_ticket_url?: string | null;
     type: string;
     message: string;
     message_original?: string | null;
     user_name: string;
     is_reporter?: boolean;
+    is_other_party?: boolean;
+    ig_username?: string | null;
     is_system?: boolean;
     is_internal?: boolean;
+    source?: string | null;
+    is_from_ig_direct?: boolean;
+    ig_deleted_at?: string | null;
     source_response_id?: number | null;
+    reply_to_id?: number | null;
+    reply_to_ticket_id?: number | null;
+    reply_to?: ReplyQuoteInfo | null;
     source_flagged?: boolean;
     delivered_at?: string | null;
     delivered_by?: string | null;
@@ -51,6 +66,7 @@ export interface TicketResponseEntry {
     email_sent_at?: string | null;
     email_failed_at?: string | null;
     email_error?: string | null;
+    delivery_state?: 'pending' | 'sent';
     social_delivery?: SocialDeliveryInfo | null;
     attachments: TicketAttachmentItem[];
     has_profanity?: boolean;

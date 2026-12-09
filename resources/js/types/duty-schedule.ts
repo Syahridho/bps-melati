@@ -32,15 +32,26 @@ export interface DutyScheduleEntry {
     operator: DutyOperator;
 }
 
+export interface DutyOverrideEntry {
+    id: number;
+    reason: string;
+    original_operator: DutyOperator | null;
+    replacement_operator: DutyOperator;
+    created_at: string | null;
+}
+
 export interface DutyDay {
     date: string;
     weekday: string;
     is_work_day: boolean;
     is_weekend: boolean;
     is_today: boolean;
+    is_locked?: boolean;
+    can_emergency_override?: boolean;
     hours: DayHours | null;
     holiday: DayHoliday | null;
     schedule: DutyScheduleEntry | null;
+    override?: DutyOverrideEntry | null;
     approved_leaves: DayLeaveRef[];
     pending_leaves: DayLeaveRef[];
     has_other_operator?: boolean;
