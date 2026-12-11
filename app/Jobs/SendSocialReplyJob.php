@@ -78,7 +78,7 @@ class SendSocialReplyJob implements ShouldBeUnique, ShouldQueue
         }
 
         try {
-            $delivery = SocialReplyDelivery::with(['ticketResponse.ticket', 'ticketResponse.user', 'replyToTicket'])
+            $delivery = SocialReplyDelivery::with(['ticketResponse.ticket', 'ticketResponse.user', 'ticketResponse.replyTo', 'replyToTicket'])
                 ->find($this->deliveryId);
 
             if ($delivery === null || $delivery->ticketResponse === null || $delivery->ticketResponse->ticket === null) {
@@ -172,9 +172,16 @@ class SendSocialReplyJob implements ShouldBeUnique, ShouldQueue
                     return;
                 }
             } else {
+                $replyToResponse = $response->replyTo;
+                $replyToRespUsername = ($replyToResponse !== null && $replyToResponse->user_id === null)
+                    ? ltrim(trim((string) $replyToResponse->ig_username), '@')
+                    : '';
+                $resolvedTag = $delivery->tag_username
+                    ?: ($replyToRespUsername !== '' ? $replyToRespUsername : $target['tag_username']);
+
                 $composed = app(ComposeReplyText::class)->compose(
                     (string) $response->message,
-                    $delivery->tag_username ?: $target['tag_username'],
+                    $resolvedTag,
                     $extraTags,
                 );
 
@@ -182,7 +189,7 @@ class SendSocialReplyJob implements ShouldBeUnique, ShouldQueue
                     (string) $response->message,
                     $delivery->platform,
                     true,
-                    $delivery->tag_username ?: $target['tag_username'],
+                    $resolvedTag,
                     $extraTags,
                 );
 
@@ -194,7 +201,7 @@ class SendSocialReplyJob implements ShouldBeUnique, ShouldQueue
 
                 $delivery->update([
                     'target_external_id' => (string) ($target['target_id'] ?? $delivery->target_external_id),
-                    'tag_username' => $delivery->tag_username ?: $target['tag_username'],
+                    'tag_username' => $resolvedTag,
                 ]);
 
                 $result = $resolver->resolve($delivery->platform)->reply(

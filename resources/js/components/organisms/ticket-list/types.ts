@@ -6,8 +6,10 @@ export interface TicketListEntry {
     display_title: string;
     content: string;
     classification: 'pengaduan' | 'aspirasi' | 'permintaan_informasi';
-    status: 'baru' | 'respon_awal' | 'respon_substantif' | 'selesai';
+    status: 'baru' | 'dibuka_kembali' | 'respon_awal' | 'respon_substantif' | 'selesai';
     channel: string;
+    channel_type?: string | null;
+    has_dm_responses?: boolean;
     created_at: string;
     reporter_name: string | null;
 

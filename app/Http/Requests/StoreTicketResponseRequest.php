@@ -169,6 +169,7 @@ class StoreTicketResponseRequest extends FormRequest
                     return;
                 }
 
+                $targetResponse = null;
                 $replyToResponseId = $this->input('reply_to_id');
                 if ($replyToResponseId !== null && $replyToResponseId !== '') {
                     $targetResponse = is_numeric($replyToResponseId) ? TicketResponse::find((int) $replyToResponseId) : null;
@@ -191,7 +192,7 @@ class StoreTicketResponseRequest extends FormRequest
                         }
                     }
 
-                    $eligibility = app(PrivateReplyEligibility::class)->forTicket($ticket, $bubble);
+                    $eligibility = app(PrivateReplyEligibility::class)->forTicket($ticket, $bubble, $targetResponse);
                     if (! $eligibility['eligible']) {
                         $validator->errors()->add('reply_channel', $eligibility['reason'] ?? 'DM tidak dapat dikirim untuk komentar ini.');
 
@@ -295,7 +296,13 @@ class StoreTicketResponseRequest extends FormRequest
         }
 
         $resolver = app(InstagramReplyTargetResolver::class);
-        $username = $bubble->instagramUsername();
+        $replyToIdParam = $this->input('reply_to_id');
+        $targetResponse = is_numeric($replyToIdParam) ? TicketResponse::find((int) $replyToIdParam) : null;
+        $targetUsername = ($targetResponse instanceof TicketResponse && (int) $targetResponse->ticket_id === (int) $ticket->id && $targetResponse->user_id === null)
+            ? ltrim(trim((string) $targetResponse->ig_username), '@')
+            : '';
+
+        $username = $targetUsername !== '' ? $targetUsername : $bubble->instagramUsername();
         $primaryTag = $username !== null && ! $resolver->isOwnAccount($username) ? $username : null;
         $extra = is_array($this->input('extra_tags')) ? $this->input('extra_tags') : [];
 

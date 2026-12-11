@@ -52,6 +52,16 @@ foreach (['youtube', 'facebook', 'instagram'] as $platform) {
         });
 }
 
+// Sinkronisasi cadangan DM Instagram (menangkap DM yang terlewat saat webhook offline).
+Schedule::command('instagram:sync-dms')
+    ->everyFiveMinutes()
+    ->timezone('Asia/Jakarta')
+    ->onOneServer()
+    ->withoutOverlapping(5)
+    ->onFailure(function (string $message): void {
+        Log::error('Jadwal instagram:sync-dms gagal dijalankan.', ['message' => $message]);
+    });
+
 // Pangkas riwayat impor komentar yang melewati batas retensi sambil mempertahankan run terbaru per platform.
 Schedule::call(fn () => CommentImportRun::pruneOldRuns())
     ->name('social:prune-import-runs')

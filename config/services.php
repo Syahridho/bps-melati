@@ -48,8 +48,9 @@ return [
     'meta' => [
         'app_id' => env('META_APP_ID'),
         'app_secret' => env('META_APP_SECRET'),
-        'page_id' => env('META_PAGE_ID'),
-        'ig_user_id' => env('META_IG_USER_ID'),
+        'webhook_verify_token' => env('META_WEBHOOK_VERIFY_TOKEN'),
+        'page_id' => env('META_PAGE_ID', env('INSTAGRAM_PAGE_ID')),
+        'ig_user_id' => env('META_IG_USER_ID', env('INSTAGRAM_BUSINESS_ACCOUNT_ID')),
         'page_token' => env('META_PAGE_TOKEN'),
         'ig_username' => env('META_IG_USERNAME'),
         'graph_version' => env('META_GRAPH_VERSION', 'v19.0'),

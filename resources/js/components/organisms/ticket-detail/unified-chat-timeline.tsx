@@ -6,10 +6,11 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { formatFullDate } from '@/lib/incoming-reports-utils';
+import { splitTextWithMentions } from '@/lib/social-reply-tags';
 import { cn } from '@/lib/utils';
-import { type InstagramThread, type InstagramThreadBubble, type ReplyQuoteInfo } from '@/types/incoming-reports';
+import { type InstagramThread, type InstagramThreadBubble, type ReplyChannelsInfo, type ReplyQuoteInfo, type TicketStatusHistoryItem } from '@/types/incoming-reports';
 import { router } from '@inertiajs/react';
-import { CornerDownRight, Forward, LoaderCircle, Lock, MessageSquare, MessageSquareReply, MoreVertical, Reply, ShieldCheck } from 'lucide-react';
+import { CornerDownRight, Forward, LoaderCircle, Lock, MessageSquare, MessageSquareReply, MoreVertical, Reply, RotateCcw, ShieldCheck } from 'lucide-react';
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { TicketResponseItem } from './ticket-response-item';
@@ -21,6 +22,10 @@ export interface TimelineReplyTarget {
     authorLabel: string;
     username: string | null;
     excerpt: string;
+    channelType?: 'comment' | 'dm' | null;
+    replyChannels?: ReplyChannelsInfo | null;
+    dmAlreadySent?: boolean;
+    createdAt?: string | null;
 }
 
 export interface UnifiedChatTimelineProps {
@@ -29,6 +34,7 @@ export interface UnifiedChatTimelineProps {
     storeResponseUrl: string;
     instagramThread?: InstagramThread | null;
     responses: TicketResponseEntry[];
+    statusHistories?: TicketStatusHistoryItem[];
     readOnly?: boolean;
     headerExtra?: ReactNode;
     footerExtra?: ReactNode;
@@ -71,6 +77,13 @@ export type TimelineItem =
           sortOrder: number;
           anchorId: string;
           response: TicketResponseEntry;
+      }
+    | {
+          kind: 'lifecycle';
+          sortTime: number;
+          sortOrder: number;
+          anchorId: string;
+          history: TicketStatusHistoryItem;
       };
 
 const SWIPE_THRESHOLD_PX = 60;
@@ -84,6 +97,9 @@ const MAX_SWIPE_PX = 84;
 export function isFromReporter(item: TimelineItem): boolean {
     if (item.kind === 'ig') {
         return true;
+    }
+    if (item.kind === 'lifecycle') {
+        return false;
     }
 
     return item.response.is_reporter === true;
@@ -224,6 +240,7 @@ export function UnifiedChatTimeline({
     storeResponseUrl,
     instagramThread,
     responses,
+    statusHistories = [],
     readOnly = false,
     headerExtra,
     footerExtra,
@@ -284,13 +301,29 @@ export function UnifiedChatTimeline({
             });
         });
 
+        statusHistories.forEach((history, idx) => {
+            if (history.reason !== 'reopened_by_inbound_message' && history.reason !== 'reporter') {
+                return;
+            }
+            list.push({
+                kind: 'lifecycle',
+                sortTime: parseTimestamp(history.occurred_at),
+                sortOrder: 20000 + idx,
+                anchorId: `timeline-lifecycle-${history.id}`,
+                history,
+            });
+        });
+
         return list.sort((a, b) => (a.sortTime !== b.sortTime ? a.sortTime - b.sortTime : a.sortOrder - b.sortOrder));
-    }, [instagramThread?.bubbles, responses]);
+    }, [instagramThread?.bubbles, responses, statusHistories]);
 
     const deliveryCounts = useMemo<DeliveryFilterCounts>(() => {
         let pending = 0;
         let sent = 0;
         for (const item of items) {
+            if (item.kind === 'lifecycle') {
+                continue;
+            }
             const state = item.kind === 'ig' ? 'sent' : (item.response.delivery_state ?? 'sent');
             if (state === 'pending') {
                 pending++;
@@ -299,7 +332,7 @@ export function UnifiedChatTimeline({
             }
         }
 
-        return { all: items.length, pending, sent };
+        return { all: pending + sent, pending, sent };
     }, [items]);
 
     const visibleItems = useMemo(() => {
@@ -308,6 +341,9 @@ export function UnifiedChatTimeline({
         }
 
         return items.filter((item) => {
+            if (item.kind === 'lifecycle') {
+                return false;
+            }
             const state = item.kind === 'ig' ? 'sent' : (item.response.delivery_state ?? 'sent');
 
             return state === deliveryFilter;
@@ -423,6 +459,24 @@ export function UnifiedChatTimeline({
                         const isLast = index === visibleItems.length - 1;
                         const reporterSide = isFromReporter(item);
 
+                        if (item.kind === 'lifecycle') {
+                            const { history } = item;
+                            const label =
+                                history.reason === 'reopened_by_inbound_message'
+                                    ? `Laporan dibuka kembali otomatis oleh balasan ${history.trigger_author || 'pelapor'}`
+                                    : 'Laporan ditandai selesai oleh pelapor';
+
+                            return (
+                                <div key={item.anchorId} id={item.anchorId} className="my-2 flex justify-center">
+                                    <div className="bg-muted/70 text-muted-foreground inline-flex flex-wrap items-center justify-center gap-1.5 rounded-full border px-3 py-1 text-center text-[11px]">
+                                        <RotateCcw className="size-3 shrink-0" />
+                                        <span>{label}</span>
+                                        {history.occurred_at && <span>· {formatFullDate(history.occurred_at)}</span>}
+                                    </div>
+                                </div>
+                            );
+                        }
+
                         if (item.kind === 'ig') {
                             const { bubble } = item;
                             const authorLabel = `@${bubble.username ?? 'tanpa-username'}`;
@@ -433,6 +487,7 @@ export function UnifiedChatTimeline({
                                     authorLabel,
                                     username: bubble.is_own ? null : bubble.username,
                                     excerpt: bubble.content,
+                                    channelType: 'comment',
                                 });
 
                             const actionMenu =
@@ -518,6 +573,9 @@ export function UnifiedChatTimeline({
                                                     )}
                                                 >
                                                     <span className="text-foreground font-medium">{authorLabel}</span>
+                                                    <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                                        Komentar
+                                                    </span>
                                                     {bubble.is_own && (
                                                         <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-400">
                                                             <ShieldCheck className="size-3" /> akun sendiri
@@ -568,7 +626,15 @@ export function UnifiedChatTimeline({
                                                                   : 'bg-secondary text-secondary-foreground',
                                                         )}
                                                     >
-                                                        {bubble.content}
+                                                        {splitTextWithMentions(bubble.content).map((seg, segIdx) =>
+                                                            seg.isMention ? (
+                                                                <span key={segIdx} className="font-semibold text-blue-600 dark:text-blue-400">
+                                                                    {seg.text}
+                                                                </span>
+                                                            ) : (
+                                                                <span key={segIdx}>{seg.text}</span>
+                                                            ),
+                                                        )}
                                                     </div>
                                                     {actionMenu}
                                                 </div>
@@ -592,13 +658,24 @@ export function UnifiedChatTimeline({
 
                         const { response } = item;
                         const canReplyResponse = Boolean(canReply && !readOnly && !isCompleted && !response.is_system && onReplyToTarget);
+                        const normalizedResponseUsername = response.ig_username ? response.ig_username.replace(/^@+/, '').trim() : '';
+                        const targetResponseUsername =
+                            response.is_reporter && normalizedResponseUsername !== '' ? normalizedResponseUsername : null;
+                        const isDmResponse =
+                            response.channel_type === 'dm' ||
+                            response.source === 'instagram_dm' ||
+                            response.source === 'instagram_dm_direct';
                         const triggerResponseReply = () =>
                             onReplyToTarget?.({
                                 kind: 'response',
                                 id: response.id,
-                                authorLabel: response.user_name,
-                                username: null,
+                                authorLabel: targetResponseUsername ? `@${targetResponseUsername}` : response.user_name,
+                                username: targetResponseUsername,
                                 excerpt: response.message,
+                                channelType: isDmResponse ? 'dm' : 'comment',
+                                replyChannels: response.reply_channels ?? null,
+                                dmAlreadySent: response.dm_already_sent ?? false,
+                                createdAt: response.sent_at ?? response.created_at ?? null,
                             });
 
                         return (
@@ -649,6 +726,7 @@ export function UnifiedChatTimeline({
                                             youtubeConnected={youtubeConnected}
                                             socialPlatform={socialPlatform}
                                             reporterEmail={reporterEmail}
+                                            onJumpToAnchor={jumpToAnchor}
                                         />
 
                                         {canReplyResponse && (

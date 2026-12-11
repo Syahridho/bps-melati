@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { formatFileSize, formatFullDate, isImageMime, isPdfMime, responseTypeLabel, responseTypeVariant } from '@/lib/incoming-reports-utils';
+import { splitTextWithMentions } from '@/lib/social-reply-tags';
 import { cn } from '@/lib/utils';
 import { router, useForm } from '@inertiajs/react';
 import {
@@ -15,6 +16,7 @@ import {
     ArrowDown,
     CheckCircle2,
     Clock,
+    CornerDownRight,
     Download,
     ExternalLink,
     FileText,
@@ -46,6 +48,7 @@ export interface TicketResponseItemProps {
     youtubeConnected?: boolean | null;
     socialPlatform?: string | null;
     reporterEmail?: string;
+    onJumpToAnchor?: (anchorId: string) => void;
 }
 
 export function TicketResponseItem({
@@ -63,6 +66,7 @@ export function TicketResponseItem({
     youtubeConnected = null,
     socialPlatform = null,
     reporterEmail,
+    onJumpToAnchor,
 }: TicketResponseItemProps) {
     const dateSource = response.sent_at || response.created_at;
     const isSystem = response.is_system === true;
@@ -72,7 +76,6 @@ export function TicketResponseItem({
     const socialDelivery = !isReporter && !isInternal ? response.social_delivery : null;
     const showCommentWarning = socialDelivery?.status === 'failed' || socialDelivery?.status === 'stuck';
     const showDmWarning = socialDelivery?.dm_status === 'failed';
-    const showSocialWarning = showCommentWarning || showDmWarning;
     const deliveredResponse = isInternal ? (response.delivered_response ?? null) : null;
     const deliveredNeedsResend = deliveredResponse?.status === 'failed' || deliveredResponse?.status === 'stuck';
     const [resendingSocial, setResendingSocial] = useState(false);
@@ -181,13 +184,12 @@ export function TicketResponseItem({
         <div id={`response-${response.id}`} className={cn('mb-4 flex w-full scroll-mt-24', isReporter ? 'justify-end' : 'justify-start')}>
             <div
                 className={cn(
-                    'flex min-w-0 max-w-[85%] flex-col gap-1.5 sm:max-w-[min(70%,600px)]',
+                    'flex w-full min-w-0 flex-col gap-1.5',
                     isReporter ? 'items-end' : 'items-start',
-                    (showEmailWarning || showSocialWarning) && 'w-full sm:w-[min(28rem,100%)]',
                 )}
             >
                 {/* Bagian Atas: Nama & Badge (DI LUAR BUBBLE) */}
-                <div className={cn('flex items-center gap-2 px-1', isReporter ? 'justify-end' : 'justify-start')}>
+                <div className={cn('flex max-w-[85%] flex-wrap items-center gap-2 px-1 sm:max-w-[min(70%,600px)]', isReporter ? 'justify-end' : 'justify-start')}>
                     <span className={cn('text-foreground text-sm font-medium', isSystem && 'text-muted-foreground')}>
                         {isSystem && <TimerOff className="mr-1 inline size-3.5" />}
                         {response.user_name}
@@ -214,6 +216,28 @@ export function TicketResponseItem({
                                     Internal
                                 </Badge>
                             )}
+                            {(response.channel_type === 'dm' ||
+                                response.source === 'instagram_dm' ||
+                                response.source === 'instagram_dm_direct') && (
+                                <Badge
+                                    variant="outline"
+                                    className="h-4 border-fuchsia-500/40 bg-fuchsia-500/10 px-1.5 py-0 text-[10px] text-fuchsia-700 dark:text-fuchsia-300"
+                                >
+                                    DM
+                                </Badge>
+                            )}
+                            {!(
+                                response.channel_type === 'dm' ||
+                                response.source === 'instagram_dm' ||
+                                response.source === 'instagram_dm_direct'
+                            ) &&
+                                !isInternal &&
+                                !isSystem &&
+                                (isReporter || Boolean(response.social_delivery) || Boolean(response.is_from_ig_direct)) && (
+                                    <Badge variant="outline" className="text-muted-foreground h-4 px-1.5 py-0 text-[10px]">
+                                        Komentar
+                                    </Badge>
+                                )}
                             {(response.is_from_ig_direct || response.source === 'instagram_direct') && (
                                 <Badge
                                     variant="outline"
@@ -244,8 +268,28 @@ export function TicketResponseItem({
                     )}
                 </div>
 
+                {/* Label target balasan Administrator */}
+                {!isReporter && !isInternal && !isSystem && response.reply_target_username && (
+                    response.reply_to?.anchor_id && onJumpToAnchor ? (
+                        <button
+                            type="button"
+                            onClick={() => onJumpToAnchor(response.reply_to!.anchor_id)}
+                            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 px-1 text-xs transition-colors"
+                            title="Lihat pesan yang dibalas"
+                        >
+                            <CornerDownRight className="size-3 shrink-0" />
+                            <span>Membalas @{response.reply_target_username}</span>
+                        </button>
+                    ) : (
+                        <div className="text-muted-foreground inline-flex items-center gap-1 px-1 text-xs">
+                            <CornerDownRight className="size-3 shrink-0" />
+                            <span>Membalas @{response.reply_target_username}</span>
+                        </div>
+                    )
+                )}
+
                 {/* Bagian Tengah: Bubble Pesan */}
-                <div className={cn('flex w-full items-end gap-2', isReporter ? 'justify-end' : 'justify-start', 'flex-wrap sm:flex-nowrap')}>
+                <div className={cn('flex w-full max-w-[85%] items-end gap-2 sm:max-w-[min(70%,600px)]', isReporter ? 'justify-end' : 'justify-start', 'flex-wrap sm:flex-nowrap')}>
                     <div
                         className={cn(
                             'w-fit max-w-full rounded-2xl px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap [overflow-wrap:anywhere]',
@@ -260,7 +304,23 @@ export function TicketResponseItem({
                                       : 'bg-primary text-primary-foreground rounded-tl-sm shadow-sm',
                         )}
                     >
-                        {displayMessage}
+                        {splitTextWithMentions(displayMessage).map((seg, idx) =>
+                            seg.isMention ? (
+                                <span
+                                    key={idx}
+                                    className={cn(
+                                        'font-semibold',
+                                        !isReporter && !isInternal && !isSystem
+                                            ? 'underline decoration-current/40 underline-offset-2'
+                                            : 'text-blue-600 dark:text-blue-400',
+                                    )}
+                                >
+                                    {seg.text}
+                                </span>
+                            ) : (
+                                <span key={idx}>{seg.text}</span>
+                            ),
+                        )}
                     </div>
                     {canShowDeliverButton ? (
                         <TooltipProvider>
@@ -344,7 +404,7 @@ export function TicketResponseItem({
 
                 {/* Bagian Bawah: Lampiran (Jika Ada) */}
                 {response.attachments && response.attachments.length > 0 && (
-                    <div className={cn('mt-1 flex flex-wrap gap-2', isReporter ? 'justify-end' : 'justify-start')}>
+                    <div className={cn('mt-1 flex max-w-[85%] flex-wrap gap-2 sm:max-w-[min(70%,600px)]', isReporter ? 'justify-end' : 'justify-start')}>
                         {response.attachments.map((att) => (
                             <div key={att.id} className="bg-background flex items-center rounded-md border shadow-sm">
                                 <button
@@ -380,14 +440,16 @@ export function TicketResponseItem({
                 {dateSource && (
                     <div
                         className={cn(
-                            'text-muted-foreground flex items-center gap-1.5 px-1 text-[11px]',
+                            'text-muted-foreground flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[11px]',
                             isReporter ? 'justify-end' : 'justify-start',
                         )}
                     >
-                        <span>{formatFullDate(dateSource)}</span>
+                        <span className="shrink-0 whitespace-nowrap">{formatFullDate(dateSource)}</span>
                         {response.email_status && !isReporter && !isInternal && (
                             <>
-                                <span className="hidden sm:inline">•</span>
+                                <span aria-hidden="true" className="hidden shrink-0 sm:inline">
+                                    •
+                                </span>
                                 <EmailStatusBadge
                                     status={response.email_status}
                                     sentAt={response.email_sent_at}
@@ -398,10 +460,12 @@ export function TicketResponseItem({
                         )}
                         {isInternal && response.delivered_at ? (
                             <>
-                                <span className="hidden sm:inline">•</span>
+                                <span aria-hidden="true" className="hidden shrink-0 sm:inline">
+                                    •
+                                </span>
                                 <Badge
                                     variant="outline"
-                                    className="h-5 gap-1 border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
+                                    className="h-5 shrink-0 gap-1 whitespace-nowrap border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
                                     title={`Dikirim ${formatFullDate(response.delivered_at)}${response.delivered_by ? ` oleh ${response.delivered_by}` : ''}`}
                                 >
                                     <CheckCircle2 className="size-3" />
@@ -413,7 +477,9 @@ export function TicketResponseItem({
                             <>
                                 {socialDelivery.reply_channel !== 'dm' && (
                                     <>
-                                        <span className="hidden sm:inline">•</span>
+                                        <span aria-hidden="true" className="hidden shrink-0 sm:inline">
+                                            •
+                                        </span>
                                         <SocialDeliveryBadge delivery={socialDelivery} />
                                         {socialDelivery.platform === 'facebook' && socialDelivery.tag_mode && (
                                             <SocialFacebookTagBadge delivery={socialDelivery} />
@@ -422,7 +488,9 @@ export function TicketResponseItem({
                                 )}
                                 {socialDelivery.dm_status && (socialDelivery.reply_channel === 'dm' || socialDelivery.reply_channel === 'both') && (
                                     <>
-                                        <span className="hidden sm:inline">•</span>
+                                        <span aria-hidden="true" className="hidden shrink-0 sm:inline">
+                                            •
+                                        </span>
                                         <SocialDmDeliveryBadge delivery={socialDelivery} />
                                     </>
                                 )}
@@ -431,7 +499,7 @@ export function TicketResponseItem({
                                         href={socialDelivery.external_url}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="text-primary inline-flex items-center gap-1 text-[11px] hover:underline"
+                                        className="text-primary inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] hover:underline"
                                     >
                                         Lihat di YouTube
                                         <ExternalLink className="size-2.5" />
@@ -444,7 +512,7 @@ export function TicketResponseItem({
 
                 {/* Peringatan Email Gagal */}
                 {showEmailWarning && (
-                    <div className="mt-1 w-full space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2">
+                    <div className="mt-1 w-full max-w-[85%] space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 sm:max-w-[min(28rem,100%)]">
                         <div className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-400">
                             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                             <span>
@@ -458,7 +526,7 @@ export function TicketResponseItem({
 
                 {/* Peringatan Pengiriman Media Sosial Macet/Gagal */}
                 {showCommentWarning && socialDelivery && (
-                    <div className="mt-1 w-full space-y-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2">
+                    <div className="mt-1 w-full max-w-[85%] space-y-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 sm:max-w-[min(28rem,100%)]">
                         <div className="flex items-start gap-2 text-xs text-red-700 dark:text-red-400">
                             <XCircle className="mt-0.5 size-3.5 shrink-0" />
                             <span>
@@ -513,7 +581,7 @@ export function TicketResponseItem({
                 )}
 
                 {showDmWarning && socialDelivery && (
-                    <div className="mt-1 w-full space-y-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2">
+                    <div className="mt-1 w-full max-w-[85%] space-y-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 sm:max-w-[min(28rem,100%)]">
                         <div className="flex items-start gap-2 text-xs text-red-700 dark:text-red-400">
                             <XCircle className="mt-0.5 size-3.5 shrink-0" />
                             <div className="space-y-0.5">
@@ -666,7 +734,7 @@ function SocialDeliveryBadge({ delivery }: { delivery: NonNullable<TicketRespons
         return (
             <Badge
                 variant="outline"
-                className="h-5 gap-1 border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
+                className="h-5 shrink-0 gap-1 whitespace-nowrap border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
             >
                 <SocialPlatformIcon platform={platform} className="size-3" />
                 <CheckCircle2 className="size-3" />
@@ -680,7 +748,7 @@ function SocialDeliveryBadge({ delivery }: { delivery: NonNullable<TicketRespons
             <Badge
                 variant="outline"
                 title="Belum diproses lebih dari 2 menit. Pastikan queue worker berjalan."
-                className="h-5 gap-1 border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-800 dark:text-amber-300"
+                className="h-5 shrink-0 gap-1 whitespace-nowrap border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-800 dark:text-amber-300"
             >
                 <SocialPlatformIcon platform={platform} className="size-3" />
                 <TimerOff className="size-3" />
@@ -693,7 +761,7 @@ function SocialDeliveryBadge({ delivery }: { delivery: NonNullable<TicketRespons
         return (
             <Badge
                 variant="outline"
-                className="h-5 gap-1 border-red-500/30 bg-red-500/10 px-1.5 py-0 text-[10px] font-medium text-red-700 dark:text-red-400"
+                className="h-5 shrink-0 gap-1 whitespace-nowrap border-red-500/30 bg-red-500/10 px-1.5 py-0 text-[10px] font-medium text-red-700 dark:text-red-400"
             >
                 <SocialPlatformIcon platform={platform} className="size-3" />
                 <XCircle className="size-3" />
@@ -704,7 +772,7 @@ function SocialDeliveryBadge({ delivery }: { delivery: NonNullable<TicketRespons
 
     if (delivery.status === 'skipped') {
         return (
-            <Badge variant="outline" className="text-muted-foreground h-5 gap-1 px-1.5 py-0 text-[10px] font-medium">
+            <Badge variant="outline" className="text-muted-foreground h-5 shrink-0 gap-1 whitespace-nowrap px-1.5 py-0 text-[10px] font-medium">
                 <SocialPlatformIcon platform={platform} className="size-3" />
                 Dilewati ({label})
             </Badge>
@@ -714,7 +782,7 @@ function SocialDeliveryBadge({ delivery }: { delivery: NonNullable<TicketRespons
     return (
         <Badge
             variant="outline"
-            className="h-5 gap-1 border-amber-500/30 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-700 dark:text-amber-400"
+            className="h-5 shrink-0 gap-1 whitespace-nowrap border-amber-500/30 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-700 dark:text-amber-400"
         >
             <SocialPlatformIcon platform={platform} className="size-3" />
             {delivery.status === 'pending' || delivery.status === 'sending' ? (
@@ -732,7 +800,7 @@ function SocialFacebookTagBadge({ delivery }: { delivery: NonNullable<TicketResp
         return (
             <Badge
                 variant="outline"
-                className="h-5 border-blue-500/30 bg-blue-500/10 px-1.5 py-0 text-[10px] font-medium text-blue-700 dark:text-blue-300"
+                className="h-5 shrink-0 whitespace-nowrap border-blue-500/30 bg-blue-500/10 px-1.5 py-0 text-[10px] font-medium text-blue-700 dark:text-blue-300"
             >
                 Tag aktif
             </Badge>
@@ -744,7 +812,7 @@ function SocialFacebookTagBadge({ delivery }: { delivery: NonNullable<TicketResp
             <Badge
                 variant="outline"
                 title={delivery.tag_error_message ?? 'Tag akun Facebook tidak tersedia atau ditolak Meta; dikirim sebagai teks @Nama.'}
-                className="h-5 border-amber-500/30 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-800 dark:text-amber-300"
+                className="h-5 shrink-0 whitespace-nowrap border-amber-500/30 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-800 dark:text-amber-300"
             >
                 Hanya teks @Nama (bukan notifikasi)
             </Badge>
@@ -756,7 +824,7 @@ function SocialFacebookTagBadge({ delivery }: { delivery: NonNullable<TicketResp
             <Badge
                 variant="outline"
                 title={delivery.tag_error_message ?? 'Dikirim tanpa tag pelapor.'}
-                className="text-muted-foreground h-5 px-1.5 py-0 text-[10px] font-medium"
+                className="text-muted-foreground h-5 shrink-0 whitespace-nowrap px-1.5 py-0 text-[10px] font-medium"
             >
                 Tanpa tag
             </Badge>
@@ -777,7 +845,7 @@ function SocialDmDeliveryBadge({ delivery }: { delivery: NonNullable<TicketRespo
             <Badge
                 variant="outline"
                 title={delivery.dm_message_id ? `Message ID: ${delivery.dm_message_id}` : undefined}
-                className="h-5 gap-1 border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
+                className="h-5 shrink-0 gap-1 whitespace-nowrap border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
             >
                 <SocialPlatformIcon platform={platform} className="size-3" />
                 <CheckCircle2 className="size-3" />
@@ -790,7 +858,7 @@ function SocialDmDeliveryBadge({ delivery }: { delivery: NonNullable<TicketRespo
         return (
             <Badge
                 variant="outline"
-                className="h-5 gap-1 border-red-500/30 bg-red-500/10 px-1.5 py-0 text-[10px] font-medium text-red-700 dark:text-red-400"
+                className="h-5 shrink-0 gap-1 whitespace-nowrap border-red-500/30 bg-red-500/10 px-1.5 py-0 text-[10px] font-medium text-red-700 dark:text-red-400"
             >
                 <SocialPlatformIcon platform={platform} className="size-3" />
                 <XCircle className="size-3" />
@@ -802,7 +870,7 @@ function SocialDmDeliveryBadge({ delivery }: { delivery: NonNullable<TicketRespo
     return (
         <Badge
             variant="outline"
-            className="h-5 gap-1 border-amber-500/30 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-700 dark:text-amber-400"
+            className="h-5 shrink-0 gap-1 whitespace-nowrap border-amber-500/30 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-700 dark:text-amber-400"
         >
             <SocialPlatformIcon platform={platform} className="size-3" />
             {delivery.dm_status === 'pending' || delivery.dm_status === 'sending' ? (

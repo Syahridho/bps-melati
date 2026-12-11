@@ -2,6 +2,7 @@ import { SocialPlatformIcon, socialPlatformLabel, type SocialPlatform } from '@/
 import { ConflictBanner } from '@/components/molecules/incoming-reports-conflict-banner';
 import { IncomingReportsPresenceBar } from '@/components/molecules/incoming-reports-presence-bar';
 import { InputDataAttachmentField as AttachmentField } from '@/components/molecules/input-data-attachment-field';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
@@ -10,7 +11,14 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { type TimelineReplyTarget } from '@/components/organisms/ticket-detail/unified-chat-timeline';
 import { useInputDataAttachments as useAttachments } from '@/hooks/use-input-data-attachments';
 import { buildFacebookTagPreview, sanitizeFacebookDisplayName } from '@/lib/social-reply-tags';
-import { PresenceMember, type PrivateReplyEligibilityInfo, type ReplyConflict, type ReplyDeliveryInfo, type Status } from '@/types/incoming-reports';
+import {
+    PresenceMember,
+    type PrivateReplyEligibilityInfo,
+    type ReplyChannelsInfo,
+    type ReplyConflict,
+    type ReplyDeliveryInfo,
+    type Status,
+} from '@/types/incoming-reports';
 import { useForm } from '@inertiajs/react';
 import { AlertTriangle, CornerDownRight, Info, LoaderCircle, Lock, MessageSquare, Send, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -41,9 +49,11 @@ interface ReplyFormProps {
     currentUserId: number;
     typingNames?: string[] | null | undefined;
     socialPlatform?: SocialPlatform | null;
+    channelType?: string | null;
     reporterName?: string | null;
     replyDelivery?: ReplyDeliveryInfo;
     privateReply?: PrivateReplyEligibilityInfo | null;
+    replyChannels?: ReplyChannelsInfo | null;
     youtubeConnected?: boolean | null;
     /** Bubble Instagram yang dibalas (ID tiket server, bukan username klien). */
     replyToTicketId?: number | null;
@@ -73,9 +83,11 @@ export function IncomingReportsReplyForm({
     currentUserId,
     typingNames,
     socialPlatform = null,
+    channelType = null,
     reporterName = null,
     replyDelivery,
     privateReply = null,
+    replyChannels = null,
     youtubeConnected = null,
     replyToTicketId = null,
     replyToUsername = null,
@@ -102,11 +114,28 @@ export function IncomingReportsReplyForm({
     const deliveryMode = replyDelivery?.mode ?? 'deliver';
     const isInternalMode = deliveryMode === 'internal';
     const isDisabledMode = deliveryMode === 'disabled';
+    const isDmTicket = socialPlatform === 'instagram' && channelType === 'dm';
     const allowSocialSend = Boolean(socialPlatform && !isInternalMode && !isDisabledMode);
     const supportsDmChannel = allowSocialSend && (socialPlatform === 'facebook' || socialPlatform === 'instagram');
-    const dmEligible = Boolean(privateReply?.eligible);
+    const activeTargetUsername = ((replyTarget ? replyTarget.username : replyToUsername) ?? '').replace(/^@+/, '').trim() || null;
+    const activeChannels = replyTarget?.replyChannels ?? replyChannels ?? null;
+    const isDmTarget = replyTarget?.channelType === 'dm' || activeChannels?.target_type === 'dm' || isDmTicket;
+
+    const commentAvailable = activeChannels ? activeChannels.comment.available : !isDmTicket;
+    const commentReason = activeChannels?.comment.reason ?? null;
+    const dmAvailable = activeChannels ? activeChannels.dm.available : Boolean(privateReply?.eligible);
+    const dmReason = activeChannels ? activeChannels.dm.reason : (privateReply?.reason ?? null);
+    const dmInfo = activeChannels?.dm.info ?? null;
+    const dmRemainingLabel = activeChannels ? activeChannels.dm.remaining_label : (privateReply?.remaining_label ?? null);
+    const bothAvailable = activeChannels ? activeChannels.both.available : commentAvailable && dmAvailable;
+    const defaultReplyChannel: 'comment' | 'dm' | 'both' =
+        activeChannels?.default_channel ?? (isDmTarget ? 'dm' : 'comment');
+    const isDevMode = activeChannels?.is_development_mode ?? Boolean(privateReply?.is_development_mode);
+    const dmEligible = dmAvailable;
+
     const cleanFacebookReporterName = socialPlatform === 'facebook' ? sanitizeFacebookDisplayName(reporterName) : null;
     const defaultFacebookTag = socialPlatform === 'facebook' && Boolean(cleanFacebookReporterName);
+    const lastAutoMentionRef = useRef<string | null>(null);
 
     const { data, setData, post, transform, processing, errors, reset, clearErrors } = useForm({
         response_type: defaultType,
@@ -114,8 +143,8 @@ export function IncomingReportsReplyForm({
         response_attachments: [] as File[],
         idempotency_key: idempotencyKey,
         expected_version: expectedVersion,
-        send_to_social: allowSocialSend,
-        reply_channel: 'comment' as 'comment' | 'dm' | 'both',
+        send_to_social: allowSocialSend && (!isDmTicket || dmEligible),
+        reply_channel: (isDmTicket ? 'dm' : 'comment') as 'comment' | 'dm' | 'both',
         tag_reporter: defaultFacebookTag,
         reply_to_comment_id: replyToTicketId,
         reply_to_id: null as number | null,
@@ -138,12 +167,10 @@ export function IncomingReportsReplyForm({
         setSocialConfirming(false);
         submittingRef.current = false;
 
-        const initialMention =
-            replyTarget?.kind === 'ticket' && replyTarget.username
-                ? `@${replyTarget.username} `
-                : replyToUsername
-                  ? `@${replyToUsername} `
-                  : '';
+        const shouldAutoMention = socialPlatform === 'instagram' && defaultReplyChannel !== 'dm';
+        const initialToken = shouldAutoMention && activeTargetUsername ? `@${activeTargetUsername}` : null;
+        lastAutoMentionRef.current = initialToken;
+        const initialMention = initialToken ? `${initialToken} ` : '';
 
         setData({
             response_type: defaultType,
@@ -151,8 +178,8 @@ export function IncomingReportsReplyForm({
             response_attachments: [],
             idempotency_key: key,
             expected_version: expectedVersion,
-            send_to_social: allowSocialSend,
-            reply_channel: 'comment' as const,
+            send_to_social: allowSocialSend && (defaultReplyChannel === 'dm' ? dmAvailable : true),
+            reply_channel: defaultReplyChannel,
             tag_reporter: defaultFacebookTag,
             reply_to_comment_id: replyTarget?.kind === 'ticket' ? replyTarget.id : replyToTicketId,
             reply_to_id: replyTarget?.kind === 'response' ? replyTarget.id : null,
@@ -194,15 +221,34 @@ export function IncomingReportsReplyForm({
         }
         setData('reply_to_comment_id', replyTarget?.kind === 'ticket' ? replyTarget.id : replyToTicketId);
         setData('reply_to_id', replyTarget?.kind === 'response' ? replyTarget.id : null);
-        if (replyTarget?.kind === 'ticket' && replyTarget.username) {
-            const mention = `@${replyTarget.username} `;
-            const trimmed = data.response_message.trim();
-            if (trimmed === '' || /^@[A-Za-z0-9_.]+\s*$/.test(trimmed)) {
-                setData('response_message', mention);
+        setData('reply_channel', defaultReplyChannel);
+
+        if (socialPlatform === 'instagram') {
+            const prevToken = lastAutoMentionRef.current;
+            const nextToken = defaultReplyChannel !== 'dm' && activeTargetUsername ? `@${activeTargetUsername}` : null;
+
+            if (nextToken !== prevToken) {
+                const current = data.response_message;
+                const trimmed = current.trim();
+
+                if (trimmed === '') {
+                    setData('response_message', nextToken ? `${nextToken} ` : '');
+                } else if (prevToken && (current === prevToken || current.startsWith(`${prevToken} `))) {
+                    const rest = current.slice(prevToken.length).replace(/^\s+/, '');
+                    if (nextToken) {
+                        setData('response_message', rest !== '' ? `${nextToken} ${rest}` : `${nextToken} `);
+                    } else {
+                        setData('response_message', rest);
+                    }
+                } else if (/^@[A-Za-z0-9_.]+\s*$/.test(trimmed)) {
+                    setData('response_message', nextToken ? `${nextToken} ` : '');
+                }
+
+                lastAutoMentionRef.current = nextToken;
             }
         }
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- sinkron saat bubble dipilih
-    }, [replyToTicketId, replyTarget?.kind, replyTarget?.id, replyTarget?.username]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- sinkron saat bubble target dipilih atau dibatalkan
+    }, [replyToTicketId, replyTarget?.kind, replyTarget?.id, activeTargetUsername]);
 
     useEffect(() => {
         if (!open || !forwardedQuote) {
@@ -241,7 +287,7 @@ export function IncomingReportsReplyForm({
         [setData, onTyping],
     );
 
-    const isPublicReply = Boolean(allowSocialSend && data.send_to_social);
+    const isPublicReply = Boolean(allowSocialSend && data.send_to_social && data.reply_channel !== 'dm');
 
     if (!open) {
         return null;
@@ -310,6 +356,11 @@ export function IncomingReportsReplyForm({
             },
             onError: (formErrors) => {
                 // Sengaja tidak reset(): draft harus tetap utuh saat konflik atau error.
+                if (formErrors.conflict && !formErrors.response_message && !formErrors.reply_channel) {
+                    setSocialConfirming(false);
+
+                    return;
+                }
                 const specificError =
                     formErrors.response_message ??
                     formErrors.reply_channel ??
@@ -437,18 +488,51 @@ export function IncomingReportsReplyForm({
             {conflict && (
                 <ConflictBanner
                     conflict={conflict}
+                    processing={processing}
                     onUseSubstantif={() => {
                         setData('response_type', 'respon_substantif');
                         clearErrors('response_message');
                     }}
+                    onCancelDuplicate={() => {
+                        onDismissConflict();
+                        setSocialConfirming(false);
+                    }}
                     onConfirmDuplicate={() => {
-                        transform((current) => ({ ...current, confirm_duplicate: true }));
+                        transform((current) => ({
+                            ...current,
+                            reply_channel: current.send_to_social ? current.reply_channel : 'comment',
+                            tag_reporter:
+                                current.send_to_social && socialPlatform === 'facebook' && current.reply_channel !== 'dm'
+                                    ? current.tag_reporter
+                                    : false,
+                            force_internal: false,
+                            confirm_duplicate: true,
+                        }));
                         post(route(`${routePrefix}.incoming-reports.responses.store`, { ticket: ticketId }), {
                             preserveScroll: true,
                             forceFormData: true,
                             onSuccess: () => {
+                                setIdempotencyKey(newIdempotencyKey());
+                                setSocialConfirming(false);
+                                reset();
                                 onDismissConflict();
                                 onSuccess();
+                                toast.success('Tanggapan berhasil dikirim', {
+                                    description: 'Status laporan diperbarui dan notifikasi diantrikan ke pelapor.',
+                                    position: 'bottom-right',
+                                });
+                            },
+                            onError: (formErrors) => {
+                                const specificError =
+                                    formErrors.response_message ??
+                                    formErrors.reply_channel ??
+                                    formErrors.response_type ??
+                                    Object.values(formErrors)[0];
+                                toast.error('Gagal mengirim tanggapan', {
+                                    description:
+                                        typeof specificError === 'string' && specificError !== '' ? specificError : 'Periksa kembali isian Anda.',
+                                    position: 'bottom-right',
+                                });
                             },
                         });
                     }}
@@ -496,7 +580,19 @@ export function IncomingReportsReplyForm({
                         <div className="flex min-w-0 items-start gap-2">
                             <CornerDownRight className="text-primary mt-0.5 size-3.5 shrink-0" />
                             <div className="min-w-0">
-                                <p className="text-foreground font-medium">Membalas {replyTarget.authorLabel}</p>
+                                <p className="text-foreground flex flex-wrap items-center gap-1.5 font-medium">
+                                    <span>Membalas {replyTarget.authorLabel}</span>
+                                    <Badge
+                                        variant="outline"
+                                        className={
+                                            isDmTarget
+                                                ? 'h-4 border-fuchsia-500/40 bg-fuchsia-500/10 px-1.5 py-0 text-[10px] text-fuchsia-700 dark:text-fuchsia-300'
+                                                : 'text-muted-foreground h-4 px-1.5 py-0 text-[10px]'
+                                        }
+                                    >
+                                        {isDmTarget ? 'DM' : 'Komentar'}
+                                    </Badge>
+                                </p>
                                 <p className="text-muted-foreground line-clamp-1 break-words">{replyTarget.excerpt}</p>
                             </div>
                         </div>
@@ -515,16 +611,16 @@ export function IncomingReportsReplyForm({
                     </div>
                 )}
 
-                {socialPlatform === 'instagram' && !isInternalMode && (replyTarget?.username ?? replyToUsername) && (
+                {socialPlatform === 'instagram' && !isInternalMode && data.reply_channel !== 'dm' && activeTargetUsername && (
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
                         <span className="inline-flex items-center gap-1 rounded-full border border-pink-500/30 bg-pink-500/10 px-2 py-0.5 font-medium text-pink-700 dark:text-pink-300">
-                            @{replyTarget?.username ?? replyToUsername}
+                            @{activeTargetUsername}
                         </span>
                         <span className="text-muted-foreground">Tag otomatis ke bubble yang dibalas (boleh dihapus di teks jika perlu).</span>
                     </div>
                 )}
 
-                {socialPlatform === 'instagram' && !isInternalMode && threadUsernames.length > 0 && (
+                {socialPlatform === 'instagram' && !isInternalMode && data.reply_channel !== 'dm' && threadUsernames.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
                         <span className="text-muted-foreground">Tag tambahan (opsional, maks {maxExtraTags}):</span>
                         {threadUsernames
@@ -613,9 +709,9 @@ export function IncomingReportsReplyForm({
                             </Label>
                             <p className="text-muted-foreground text-xs">
                                 {supportsDmChannel && data.reply_channel === 'dm'
-                                    ? `Balasan ini akan dikirim sebagai DM (Private Reply) ke pelapor di ${socialPlatformLabel(socialPlatform)}.`
+                                    ? `Balasan ini akan dikirim sebagai pesan pribadi ke ${activeTargetUsername ? `@${activeTargetUsername}` : 'pelapor'} di ${socialPlatformLabel(socialPlatform)}.`
                                     : supportsDmChannel && data.reply_channel === 'both'
-                                      ? `Balasan ini akan dikirim ke komentar publik dan DM (Private Reply) di ${socialPlatformLabel(socialPlatform)}.`
+                                      ? `Balasan ini akan dikirim ke komentar publik dan pesan pribadi (DM) di ${socialPlatformLabel(socialPlatform)}.`
                                       : `Balasan ini akan tampil secara publik di bawah komentar asli pada ${socialPlatformLabel(socialPlatform)}.`}
                             </p>
                         </div>
@@ -628,8 +724,8 @@ export function IncomingReportsReplyForm({
                                     <MessageSquare className="size-3.5" />
                                     Kanal pengiriman
                                 </span>
-                                {privateReply?.remaining_label && dmEligible ? (
-                                    <span className="text-muted-foreground text-[11px]">{privateReply.remaining_label}</span>
+                                {dmRemainingLabel && dmEligible ? (
+                                    <span className="text-muted-foreground text-[11px]">{dmRemainingLabel}</span>
                                 ) : null}
                             </div>
 
@@ -640,7 +736,13 @@ export function IncomingReportsReplyForm({
                                     if (value !== 'comment' && value !== 'dm' && value !== 'both') {
                                         return;
                                     }
-                                    if ((value === 'dm' || value === 'both') && !dmEligible) {
+                                    if (value === 'comment' && !commentAvailable) {
+                                        return;
+                                    }
+                                    if (value === 'dm' && !dmEligible) {
+                                        return;
+                                    }
+                                    if (value === 'both' && !bothAvailable) {
                                         return;
                                     }
                                     setData('reply_channel', value);
@@ -651,22 +753,37 @@ export function IncomingReportsReplyForm({
                                 size="sm"
                                 className="justify-start"
                             >
-                                <ToggleGroupItem value="comment" className="text-xs">
-                                    Komentar
-                                </ToggleGroupItem>
+                                {!isDmTicket && (
+                                    <ToggleGroupItem value="comment" disabled={!commentAvailable} className="text-xs">
+                                        Komentar
+                                    </ToggleGroupItem>
+                                )}
                                 <ToggleGroupItem value="dm" disabled={!dmEligible} className="text-xs">
                                     DM
                                 </ToggleGroupItem>
-                                <ToggleGroupItem value="both" disabled={!dmEligible} className="text-xs">
-                                    Komentar + DM
-                                </ToggleGroupItem>
+                                {!isDmTicket && (
+                                    <ToggleGroupItem value="both" disabled={!bothAvailable} className="text-xs">
+                                        Komentar + DM
+                                    </ToggleGroupItem>
+                                )}
                             </ToggleGroup>
 
-                            {!dmEligible && privateReply?.reason ? (
-                                <p className="text-amber-700 dark:text-amber-400 text-[11px]">{privateReply.reason}</p>
+                            {!commentAvailable && commentReason ? (
+                                <p className="text-amber-700 dark:text-amber-400 text-[11px]">{commentReason}</p>
                             ) : null}
 
-                            {privateReply?.is_development_mode ? (
+                            {dmEligible && dmInfo ? (
+                                <p className="text-muted-foreground flex items-start gap-1.5 text-[11px]">
+                                    <Info className="mt-0.5 size-3.5 shrink-0" />
+                                    <span>{dmInfo}</span>
+                                </p>
+                            ) : null}
+
+                            {!dmEligible && dmReason ? (
+                                <p className="text-amber-700 dark:text-amber-400 text-[11px]">{dmReason}</p>
+                            ) : null}
+
+                            {isDevMode ? (
                                 <p className="text-muted-foreground flex items-start gap-1.5 text-[11px]">
                                     <Info className="mt-0.5 size-3.5 shrink-0" />
                                     <span>Mode pengembangan: DM hanya sampai ke akun ber-peran di app.</span>

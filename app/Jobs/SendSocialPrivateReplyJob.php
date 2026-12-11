@@ -8,14 +8,13 @@ use App\Models\SocialReplyDelivery;
 use App\Models\Ticket;
 use App\Rules\MeaningfulPublicReplyText;
 use App\Services\AuditLogger;
-use App\Services\Social\InstagramReplyTargetResolver;
 use App\Services\Social\QueueHealthService;
 use App\Services\Social\Reply\MetaPrivateReplyService;
+use App\Services\Social\ReplyChannelResolver;
 use App\Support\SafeBroadcast;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -73,7 +72,7 @@ class SendSocialPrivateReplyJob implements ShouldBeUnique, ShouldQueue
         }
 
         try {
-            $delivery = SocialReplyDelivery::with(['ticketResponse.ticket', 'ticketResponse.user', 'replyToTicket'])
+            $delivery = SocialReplyDelivery::with(['ticketResponse.ticket', 'ticketResponse.user', 'ticketResponse.replyTo', 'replyToTicket'])
                 ->find($this->deliveryId);
 
             if ($delivery === null || $delivery->ticketResponse === null || $delivery->ticketResponse->ticket === null) {
@@ -109,18 +108,40 @@ class SendSocialPrivateReplyJob implements ShouldBeUnique, ShouldQueue
             }
 
             $bubble = $delivery->replyToTicket ?? $ticket;
-            $targetExternalId = $delivery->platform === 'instagram'
-                ? (string) (app(InstagramReplyTargetResolver::class)->resolve($bubble)['target_id'] ?? $delivery->target_external_id)
-                : (string) ($delivery->target_external_id ?: $ticket->external_id);
+            $replyToResponse = $response->replyTo;
 
-            if (trim($targetExternalId) === '') {
-                $this->failPermanently($delivery, $ticket, 'missing_external_id', 'ID komentar asal tidak ditemukan untuk mengirim DM.');
+            $resolvedChannels = app(ReplyChannelResolver::class)->resolve($ticket, $bubble, $replyToResponse);
+            $dmPlan = $resolvedChannels['dm'];
+
+            if (! $dmPlan['available'] || $dmPlan['via'] === null) {
+                $reason = (string) ($dmPlan['reason'] ?? 'DM tidak tersedia untuk target ini.');
+                $errorCode = str_contains($reason, '24 jam') || str_contains($reason, '7 hari')
+                    ? 'dm_window_expired'
+                    : (str_contains($reason, 'terpakai') ? 'dm_already_sent' : 'dm_unavailable');
+
+                $this->failPermanently($delivery, $ticket, $errorCode, $reason, $errorCode === 'dm_window_expired' ? 2018278 : null);
 
                 return;
             }
 
-            // Lock per target komentar untuk mencegah dua DM dikirim ke komentar yang sama bersamaan.
-            $targetLock = Cache::lock("social-dm:target:{$delivery->platform}:{$targetExternalId}", 30);
+            $via = $dmPlan['via'];
+            $targetExternalId = $via === 'send_api'
+                ? trim((string) ($dmPlan['target_igsid'] ?? $ticket->sender_igsid ?? $delivery->target_external_id))
+                : trim((string) ($dmPlan['target_external_id'] ?? $delivery->target_external_id));
+
+            if ($targetExternalId === '') {
+                $this->failPermanently(
+                    $delivery,
+                    $ticket,
+                    'missing_external_id',
+                    $via === 'send_api' ? 'IGSID pengirim tidak ditemukan untuk mengirim DM.' : 'ID komentar asal tidak ditemukan untuk mengirim DM.',
+                );
+
+                return;
+            }
+
+            // Lock per target untuk mencegah pengiriman bersamaan yang sama.
+            $targetLock = Cache::lock("social-dm:target:{$delivery->platform}:{$via}:{$targetExternalId}", 30);
             if (! $targetLock->get()) {
                 if ($this->job !== null) {
                     $this->release(10);
@@ -130,35 +151,23 @@ class SendSocialPrivateReplyJob implements ShouldBeUnique, ShouldQueue
             }
 
             try {
-                // Satu komentar hanya boleh menerima satu private reply.
-                $alreadySent = SocialReplyDelivery::query()
-                    ->where('id', '!=', $delivery->id)
-                    ->where('platform', $delivery->platform)
-                    ->where('target_external_id', $targetExternalId)
-                    ->where(function ($q): void {
-                        $q->where('dm_status', SocialReplyStatus::Sent->value)
-                            ->orWhereNotNull('dm_message_id');
-                    })
-                    ->exists();
+                if ($via === 'private_reply') {
+                    // Satu komentar hanya boleh menerima satu private reply.
+                    $alreadySent = SocialReplyDelivery::query()
+                        ->where('id', '!=', $delivery->id)
+                        ->where('platform', $delivery->platform)
+                        ->where('target_external_id', $targetExternalId)
+                        ->where(function ($q): void {
+                            $q->where('dm_status', SocialReplyStatus::Sent->value)
+                                ->orWhereNotNull('dm_message_id');
+                        })
+                        ->exists();
 
-                if ($alreadySent) {
-                    $this->failPermanently($delivery, $ticket, 'dm_already_sent', 'Komentar ini sudah pernah menerima balasan DM sebelumnya.');
+                    if ($alreadySent) {
+                        $this->failPermanently($delivery, $ticket, 'dm_already_sent', 'Komentar ini sudah pernah menerima balasan DM sebelumnya.');
 
-                    return;
-                }
-
-                // Validasi jendela waktu 7 hari di server sebagai sumber kebenaran.
-                $commentAt = $bubble->external_occurred_at ?? $ticket->external_occurred_at ?? $ticket->created_at;
-                if ($commentAt instanceof Carbon && $commentAt->lessThan(now()->subDays(self::WINDOW_DAYS))) {
-                    $this->failPermanently(
-                        $delivery,
-                        $ticket,
-                        'dm_window_expired',
-                        'Jendela waktu 7 hari untuk mengirim DM sudah lewat. Balas di komentar.',
-                        2018278,
-                    );
-
-                    return;
+                        return;
+                    }
                 }
 
                 $claimed = SocialReplyDelivery::query()
@@ -179,7 +188,9 @@ class SendSocialPrivateReplyJob implements ShouldBeUnique, ShouldQueue
 
                 // Pastikan teks yang dikirim adalah isi balasan admin, bukan label UI.
                 $dmText = trim((string) $response->message);
-                $result = $privateReplyService->sendPrivateReply($delivery->platform, $targetExternalId, $dmText);
+                $result = $via === 'send_api'
+                    ? $privateReplyService->sendDirectMessage($targetExternalId, $dmText)
+                    : $privateReplyService->sendPrivateReply($delivery->platform, $targetExternalId, $dmText);
 
                 if ($result->success && filled($result->messageId)) {
                     $delivery->update([
@@ -191,6 +202,19 @@ class SendSocialPrivateReplyJob implements ShouldBeUnique, ShouldQueue
                         'dm_error_message' => null,
                         'dm_sent_at' => now(),
                     ]);
+
+                    if (blank($response->external_message_id)) {
+                        $response->forceFill(['external_message_id' => $result->messageId])->saveQuietly();
+                    }
+
+                    if ($delivery->platform === 'instagram' && filled($result->recipientId)) {
+                        if (blank($ticket->sender_igsid)) {
+                            $ticket->forceFill(['sender_igsid' => $result->recipientId])->saveQuietly();
+                        }
+                        if ($bubble->id !== $ticket->id && blank($bubble->sender_igsid)) {
+                            $bubble->forceFill(['sender_igsid' => $result->recipientId])->saveQuietly();
+                        }
+                    }
 
                     AuditLogger::log(
                         eventType: 'social_dm.sent',

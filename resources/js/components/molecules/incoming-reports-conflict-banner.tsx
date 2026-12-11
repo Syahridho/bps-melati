@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button';
 import { type ReplyConflict } from '@/types/incoming-reports';
 import { AlertTriangle } from 'lucide-react';
 
@@ -7,15 +8,23 @@ interface ConflictBannerProps {
     onUseSubstantif?: () => void;
     /** Dipakai untuk mengonfirmasi pengiriman ulang pada balasan ganda Instagram. */
     onConfirmDuplicate?: () => void;
+    onCancelDuplicate?: () => void;
+    processing?: boolean;
 }
 
 /**
  * Banner 409: orang lain sudah memberi Respon Awal lebih dulu atau balasan ganda terdeteksi.
  * Draft pengguna sengaja tidak dihapus — hanya jenis tanggapan atau konfirmasi yang disiapkan ulang.
  */
-export function IncomingReportsConflictBanner({ conflict, onUseSubstantif, onConfirmDuplicate }: ConflictBannerProps) {
+export function IncomingReportsConflictBanner({
+    conflict,
+    onUseSubstantif,
+    onConfirmDuplicate,
+    onCancelDuplicate,
+    processing = false,
+}: ConflictBannerProps) {
     const respondedAt = conflict.responded_at
-        ? new Date(conflict.responded_at).toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' })
+        ? `${new Date(conflict.responded_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'long', timeStyle: 'short' })} WIB`
         : null;
 
     return (
@@ -30,13 +39,23 @@ export function IncomingReportsConflictBanner({ conflict, onUseSubstantif, onCon
                         </p>
                     )}
                     {conflict.code === 'duplicate_social_reply' && onConfirmDuplicate ? (
-                        <button
-                            type="button"
-                            onClick={onConfirmDuplicate}
-                            className="text-xs font-semibold underline underline-offset-2 hover:no-underline"
-                        >
-                            Tetap kirim?
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={processing}
+                                onClick={onConfirmDuplicate}
+                                className="h-7 border-amber-500/40 bg-background text-xs font-semibold text-amber-800 hover:bg-amber-500/15 dark:text-amber-300"
+                            >
+                                {processing ? 'Mengirim...' : 'Tetap kirim'}
+                            </Button>
+                            {onCancelDuplicate ? (
+                                <Button type="button" size="sm" variant="ghost" disabled={processing} onClick={onCancelDuplicate} className="h-7 text-xs">
+                                    Batal
+                                </Button>
+                            ) : null}
+                        </div>
                     ) : onUseSubstantif ? (
                         <button
                             type="button"

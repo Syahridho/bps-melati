@@ -29,9 +29,13 @@ use App\Http\Controllers\LegalPageController;
 use App\Http\Controllers\PushSubscriptionController;
 use App\Http\Controllers\Settings\MetaConnectionController;
 use App\Http\Controllers\TicketController;
+use App\Http\Controllers\Webhooks\InstagramWebhookController;
 use App\Http\Controllers\WelcomeController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+
+Route::get('/webhooks/instagram', [InstagramWebhookController::class, 'verify'])->name('webhooks.instagram.verify');
+Route::post('/webhooks/instagram', [InstagramWebhookController::class, 'handle'])->name('webhooks.instagram.handle');
 
 Route::get('/', WelcomeController::class)->name('home');
 Route::get('/privacy-policy', LegalPageController::class)->defaults('slug', 'privacy-policy')->name('legal.privacy');

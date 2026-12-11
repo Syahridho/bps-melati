@@ -15,6 +15,7 @@ use App\Services\Social\DeliveryStatus;
 use App\Services\Social\InstagramThreadService;
 use App\Services\Social\InstagramThreadSyncService;
 use App\Services\Social\PrivateReplyEligibility;
+use App\Services\Social\ReplyChannelResolver;
 use App\Services\Social\YouTubeOAuthService;
 use App\Services\TicketCacheInvalidator;
 use App\Support\ChannelFilter;
@@ -70,7 +71,8 @@ class IncomingReportsController extends Controller
 
         $fetchTickets = function () use ($baseQueryBuilder, $filter) {
             return $baseQueryBuilder()
-                ->orderByDesc('created_at')
+                ->withExists(['responses as has_dm_responses' => fn ($q) => $q->where('channel_type', 'dm')->where('is_echo', false)])
+                ->orderByRaw('COALESCE(last_reopened_at, updated_at, created_at) DESC')
                 ->paginate($filter->perPage)
                 ->withQueryString()
                 ->through(fn (Ticket $ticket) => $this->laporanListTicket($ticket));
@@ -275,6 +277,7 @@ class IncomingReportsController extends Controller
             'reply_disabled_reason' => $replyDelivery['reason'] ?? null,
             'replyDelivery' => $replyDelivery,
             'privateReply' => app(PrivateReplyEligibility::class)->forTicket($ticket),
+            'replyChannels' => app(ReplyChannelResolver::class)->resolve($ticket),
             'youtubeConnected' => $ticket->socialPlatform() === 'youtube' ? app(YouTubeOAuthService::class)->isConnected() : null,
             'instagramThread' => $instagramThread,
             'ticket' => $this->ticketPayload($ticket),

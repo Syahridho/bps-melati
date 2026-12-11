@@ -38,6 +38,12 @@ export function statusConfig(status: Status): StatusConfigInfo {
                 colorClass: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30',
                 icon: Clock,
             };
+        case 'dibuka_kembali':
+            return {
+                label: 'Sedang diproses kembali',
+                colorClass: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30',
+                icon: Clock,
+            };
         case 'respon_awal':
             return {
                 label: 'Respon Awal Dilakukan',

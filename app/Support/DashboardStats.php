@@ -126,7 +126,7 @@ class DashboardStats
                 SUM(status = 'baru') as baru,
                 SUM(status = 'respon_awal') as respon_awal,
                 SUM(status = 'respon_substantif') as respon_substantif,
-                SUM(completed_at IS NOT NULL OR status = 'selesai') as selesai
+                SUM(first_completed_at IS NOT NULL OR completed_at IS NOT NULL OR status = 'selesai') as selesai
             ")
             ->first();
 

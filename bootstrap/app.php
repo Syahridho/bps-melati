@@ -41,6 +41,10 @@ return Application::configure(basePath: dirname(__DIR__))
             'api.key' => EnsureApiKeyIsValid::class,
         ]);
 
+        $middleware->validateCsrfTokens(except: [
+            'webhooks/instagram',
+        ]);
+
         $middleware->web(append: [
             SecurityHeaders::class,
             HandleInertiaRequests::class,

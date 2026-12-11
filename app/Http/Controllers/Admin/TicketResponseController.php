@@ -67,10 +67,13 @@ class TicketResponseController extends Controller
 
         try {
             if ($igLock !== null && ! $request->boolean('confirm_duplicate')) {
+                $replyChannel = (string) ($request->validated('reply_channel') ?? 'comment');
                 $guard = app(InstagramDuplicateReplyGuard::class)->check(
                     $ticket,
                     (string) $request->validated('response_message'),
                     $request->validated('reply_to_comment_id') ? (int) $request->validated('reply_to_comment_id') : null,
+                    $request->validated('reply_to_id') ? (int) $request->validated('reply_to_id') : null,
+                    $replyChannel,
                 );
 
                 if ($guard['duplicate']) {
@@ -82,11 +85,17 @@ class TicketResponseController extends Controller
                                 'code' => 'duplicate_social_reply',
                                 'responded_by' => $guard['official_author'] ?? null,
                                 'responded_at' => $guard['sent_at'] ?? null,
+                                'existing_reply' => [
+                                    'official_author' => $guard['official_author'] ?? null,
+                                    'target_username' => $guard['target_username'] ?? null,
+                                    'sent_at' => $guard['sent_at'] ?? null,
+                                    'excerpt' => $guard['excerpt'] ?? null,
+                                ],
                             ],
                         ], Response::HTTP_CONFLICT);
                     }
 
-                    return back()->withErrors(['response_message' => $guard['message']])->with('flash', [
+                    return back()->withErrors(['conflict' => $guard['message']])->with('flash', [
                         'conflict' => [
                             'code' => 'duplicate_social_reply',
                             'message' => $guard['message'],
@@ -108,6 +117,9 @@ class TicketResponseController extends Controller
                     'reply_to_id' => $request->validated('reply_to_id'),
                     'reply_to_ticket_id' => $request->validated('reply_to_comment_id'),
                     'force_internal' => $request->boolean('force_internal'),
+                    'send_to_social' => $request->has('send_to_social') ? $request->boolean('send_to_social') : true,
+                    'reply_channel' => $request->resolvedReplyChannel(),
+                    'extra_tags' => (array) $request->validated('extra_tags', []),
                 ],
                 $request->file('response_attachments', []),
             );

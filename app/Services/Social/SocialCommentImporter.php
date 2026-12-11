@@ -3,7 +3,10 @@
 namespace App\Services\Social;
 
 use App\Enums\CommentSkipReason;
+use App\Enums\EmailStatus;
+use App\Events\InboxUpdated;
 use App\Events\TicketCreated;
+use App\Events\TicketUpdated;
 use App\Models\Channel;
 use App\Models\CommentImportRun;
 use App\Models\InstagramThread;
@@ -15,7 +18,10 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\NewReportNotificationService;
 use App\Services\TicketAssignmentService;
+use App\Services\TicketCacheInvalidator;
+use App\Services\TicketLifecycleService;
 use App\Support\SafeBroadcast;
+use App\Support\WibDate;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -242,7 +248,8 @@ class SocialCommentImporter
                     ->where('channel_id', $channel->id)
                     ->where('external_id', $comment->externalId)
                     ->exists()
-                    || ($platform === 'instagram' && TicketResponse::query()->where('ig_comment_id', $comment->externalId)->exists())) {
+                    || ($platform === 'instagram' && TicketResponse::query()->where('ig_comment_id', $comment->externalId)->exists())
+                    || TicketResponse::query()->where('idempotency_key', "social_inbound:{$platform}:{$comment->externalId}")->exists()) {
                     $recordSkip(CommentSkipReason::Duplicate);
 
                     continue;
@@ -260,6 +267,21 @@ class SocialCommentImporter
                     }
 
                     continue;
+                }
+
+                if (in_array($platform, ['facebook', 'youtube'], true) && filled($comment->parentCommentId)) {
+                    $attached = $this->attachNonInstagramReplyToRoot($platform, $channel, $comment, $isBackfill);
+                    if ($attached === true) {
+                        $threadReplies++;
+
+                        continue;
+                    }
+                    if ($attached === false) {
+                        $recordSkip(CommentSkipReason::Duplicate);
+
+                        continue;
+                    }
+                    // $attached === null berarti tiket induk tidak ditemukan; lanjut ke alur normal.
                 }
 
                 // Penanda komentar yang sudah dinilai (bukan laporan), berbasis version aturan.
@@ -405,7 +427,7 @@ class SocialCommentImporter
             'external_parent_id' => $comment->externalParentId,
             'media_id' => $comment->externalParentId,
             'external_permalink' => $comment->externalPermalink,
-            'external_occurred_at' => $comment->occurredAt,
+            'external_occurred_at' => WibDate::parse($comment->occurredAt),
             'external_author_handle' => $comment->externalAuthorHandle,
             'ig_comment_id' => $platform === 'instagram' ? $comment->externalId : null,
             'ig_parent_id' => $platform === 'instagram' ? $comment->parentCommentId : null,
@@ -417,9 +439,10 @@ class SocialCommentImporter
         if ($isBackfill) {
             // Gunakan tanggal komentar asli sebagai tanggal laporan tanpa menyentuh last_staff_response_at
             // agar auto-close tidak menutup massal laporan historis berstatus 'baru'.
+            $occurredWib = WibDate::parse($comment->occurredAt);
             $ticket->forceFill([
-                'created_at' => $comment->occurredAt,
-                'updated_at' => $comment->occurredAt,
+                'created_at' => $occurredWib,
+                'updated_at' => $occurredWib,
             ])->saveQuietly();
         }
 
@@ -616,5 +639,94 @@ class SocialCommentImporter
         }
 
         return CommentSkipReason::Unclassified;
+    }
+
+    /**
+     * Lampirkan balasan komentar Facebook/YouTube ke tiket akar jika ditemukan.
+     *
+     * @return bool|null true jika terlampir, false jika duplikat, null jika tiket akar tidak ditemukan
+     */
+    private function attachNonInstagramReplyToRoot(
+        string $platform,
+        Channel $channel,
+        NormalizedSocialComment $comment,
+        bool $isBackfill,
+    ): ?bool {
+        $parentId = trim((string) $comment->parentCommentId);
+        if ($parentId === '') {
+            return null;
+        }
+
+        $rootTicket = Ticket::query()
+            ->where('channel_id', $channel->id)
+            ->where('external_id', $parentId)
+            ->first();
+
+        if ($rootTicket === null) {
+            return null;
+        }
+
+        $idempotencyKey = "social_inbound:{$platform}:{$comment->externalId}";
+
+        try {
+            $response = TicketResponse::create([
+                'ticket_id' => $rootTicket->id,
+                'user_id' => null,
+                'type' => 'balasan_pelapor',
+                'is_internal' => false,
+                'is_system' => false,
+                'message' => $comment->content,
+                'ig_username' => $comment->authorName ?: $comment->externalAuthorHandle,
+                'source' => $platform,
+                'idempotency_key' => $idempotencyKey,
+                'email_status' => EmailStatus::Skipped,
+                'sent_at' => $comment->occurredAt,
+            ]);
+
+            $response->forceFill([
+                'created_at' => $comment->occurredAt,
+                'updated_at' => $comment->occurredAt,
+            ])->saveQuietly();
+        } catch (QueryException $e) {
+            if ($this->isUniqueViolation($e)) {
+                return false;
+            }
+
+            throw $e;
+        }
+
+        if (! $isBackfill) {
+            $rootAuthor = mb_strtolower(trim((string) ($rootTicket->external_author_handle ?: $rootTicket->reporter_name)));
+            $senderAuthor = mb_strtolower(trim((string) ($comment->externalAuthorHandle ?: $comment->authorName)));
+            $isOtherParty = $senderAuthor !== '' && $rootAuthor !== '' && $senderAuthor !== $rootAuthor;
+
+            $freshRoot = $rootTicket->fresh();
+            if ($freshRoot !== null && $freshRoot->status === 'selesai') {
+                app(TicketLifecycleService::class)->reopenFromInboundMessage(
+                    $freshRoot,
+                    $response,
+                    $comment->occurredAt,
+                    $comment->authorName ?: $comment->externalAuthorHandle,
+                    $comment->externalId,
+                    $isOtherParty,
+                );
+            } else {
+                $rootTicket->update(['is_read' => false]);
+                $rootTicket->touch();
+                $fresh = $rootTicket->fresh() ?? $rootTicket;
+                app(TicketCacheInvalidator::class)->invalidateTicket($fresh);
+
+                $context = [
+                    'ticket_id' => $fresh->id,
+                    'ticket_number' => $fresh->ticket_number,
+                    'response_id' => $response->id,
+                ];
+                $senderLabel = $comment->authorName ?: ($comment->externalAuthorHandle ?: 'Pelapor');
+                SafeBroadcast::send('TicketUpdated', fn () => TicketUpdated::dispatch($fresh, $response), $context);
+                SafeBroadcast::send('InboxUpdated', fn () => InboxUpdated::dispatch($fresh, $senderLabel), $context);
+            }
+        }
+
+        return true;
     }
 }

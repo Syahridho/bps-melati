@@ -138,8 +138,8 @@ export interface NotificationSettingsPageProps extends SharedData {
 export type SetSettingField = <K extends keyof SettingValues>(field: K, value: SettingValues[K]) => void;
 
 // Impor Komentar Media Sosial
-export type SocialPlatform = 'youtube' | 'facebook' | 'instagram';
-export type SocialImportState = 'idle' | 'queued' | 'running' | 'success' | 'failed' | 'cancelled';
+export type SocialPlatform = 'youtube' | 'facebook' | 'instagram' | 'instagram_dm';
+export type SocialImportState = 'idle' | 'queued' | 'running' | 'success' | 'completed' | 'failed' | 'cancelled';
 export type SocialImportPreset = 'latest' | '7d' | '30d' | '90d' | '6m' | '1y' | 'custom';
 
 export interface ClassificationDistributionSummary {
@@ -174,6 +174,9 @@ export interface SocialImportAggregateSummary {
     runs_count: number;
     fetched: number;
     created: number;
+    appended?: number;
+    reopened?: number;
+    echo?: number;
     skipped: number;
     summary: ClassificationDistributionSummary;
 }
@@ -192,6 +195,9 @@ export interface SocialImportStatus {
     finished_at: string | null;
     fetched: number;
     created: number;
+    appended?: number;
+    reopened?: number;
+    echo?: number;
     skipped: number;
     skipped_reasons: Record<string, number>;
     trigger_source?: 'manual' | 'schedule' | string;
@@ -212,6 +218,9 @@ export interface SocialImportHistoryItem {
     until: string | null;
     fetched: number;
     created: number;
+    appended?: number;
+    reopened?: number;
+    echo?: number;
     skipped: number;
     skipped_reasons?: Record<string, number>;
     media_total: number;

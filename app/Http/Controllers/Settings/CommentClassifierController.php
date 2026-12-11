@@ -140,7 +140,7 @@ class CommentClassifierController extends Controller
     public function import(RunSocialImportRequest $request): JsonResponse
     {
         $platform = $request->validated('platform');
-        $platforms = $platform === 'all' ? ['youtube', 'facebook', 'instagram'] : [$platform];
+        $platforms = $platform === 'all' ? ['youtube', 'facebook', 'instagram', 'instagram_dm'] : [$platform];
         $range = $request->resolvedRange();
         $skipExisting = $request->has('skip_existing') ? $request->boolean('skip_existing') : true;
         $maxComments = (int) ($request->validated('max_comments') ?? config('services.social_import.backfill.default_max_comments', 5000));
@@ -155,7 +155,22 @@ class CommentClassifierController extends Controller
                 continue;
             }
 
-            if ($range['is_backfill']) {
+            if ($p === 'instagram_dm') {
+                $run = CommentImportRun::create([
+                    'platform' => $p,
+                    'is_backfill' => false,
+                    'range_preset' => $range['preset'],
+                    'since' => $range['since'],
+                    'until' => $range['until'],
+                    'status' => 'running',
+                    'started_at' => now(),
+                    'triggered_by' => 'user:'.$request->user()?->id,
+                    'trigger_source' => 'manual',
+                    'user_id' => $request->user()?->id,
+                ]);
+
+                RunSocialImportJob::dispatch($p, $request->user()?->id, $run->id, $range['since']?->toIso8601String());
+            } elseif ($range['is_backfill']) {
                 $run = CommentImportRun::create([
                     'platform' => $p,
                     'is_backfill' => true,
@@ -341,6 +356,7 @@ class CommentClassifierController extends Controller
             'youtube' => CommentImportRun::statusPayloadFor('youtube'),
             'facebook' => CommentImportRun::statusPayloadFor('facebook'),
             'instagram' => CommentImportRun::statusPayloadFor('instagram'),
+            'instagram_dm' => CommentImportRun::statusPayloadFor('instagram_dm'),
         ];
     }
 
@@ -366,6 +382,7 @@ class CommentClassifierController extends Controller
             'youtube' => 'YouTube',
             'facebook' => 'Facebook',
             'instagram' => 'Instagram',
+            'instagram_dm' => 'Instagram DM',
             default => ucfirst($platform),
         };
     }

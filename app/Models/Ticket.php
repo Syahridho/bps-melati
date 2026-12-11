@@ -32,6 +32,7 @@ class Ticket extends Model
         'external_permalink',
         'external_occurred_at',
         'external_author_handle',
+        'sender_igsid',
         'media_id',
         'ig_comment_id',
         'ig_parent_id',
@@ -49,6 +50,7 @@ class Ticket extends Model
         'version',
         'is_read',
         'source_app',
+        'channel_type',
         'is_backfill',
         'import_run_id',
         'created_by',
@@ -56,6 +58,10 @@ class Ticket extends Model
         'assigned_at',
         'assignment_mode',
         'completed_at',
+        'first_completed_at',
+        'last_reopened_at',
+        'reopen_count',
+        'has_been_completed',
         'closed_reason',
         'last_staff_response_at',
         'is_pengawasan',
@@ -79,6 +85,10 @@ class Ticket extends Model
             'is_backfill' => 'boolean',
             'is_pengawasan' => 'boolean',
             'completed_at' => 'datetime',
+            'first_completed_at' => 'datetime',
+            'last_reopened_at' => 'datetime',
+            'reopen_count' => 'integer',
+            'has_been_completed' => 'boolean',
             'assigned_at' => 'datetime',
             'pengawasan_at' => 'datetime',
             'last_staff_response_at' => 'datetime',
@@ -176,6 +186,11 @@ class Ticket extends Model
         return $this->hasMany(TicketResponse::class);
     }
 
+    public function statusHistories(): HasMany
+    {
+        return $this->hasMany(TicketStatusHistory::class)->orderBy('created_at')->orderBy('id');
+    }
+
     /**
      * Respons terakhir pada tiket ini (terlama -> terbaru), dipakai untuk
      * label "dibalas oleh X" di halaman daftar.
@@ -258,6 +273,16 @@ class Ticket extends Model
     protected static function booted(): void
     {
         // Cache invalidation is centralized in AppServiceProvider via TicketCacheInvalidator.
+        static::updating(function (self $ticket): void {
+            // Penilaian pertama dikunci: rating yang sudah terisi tidak boleh ditimpa atau direset.
+            if ($ticket->getOriginal('rating') !== null) {
+                foreach (['rating', 'rating_comment', 'rated_at', 'rating_source'] as $col) {
+                    if ($ticket->isDirty($col)) {
+                        $ticket->setAttribute($col, $ticket->getOriginal($col));
+                    }
+                }
+            }
+        });
     }
 
     /**
@@ -443,7 +468,7 @@ class Ticket extends Model
      */
     public function scopeOrderByCompletedDesc(Builder $query): Builder
     {
-        return $query->orderByRaw('COALESCE(completed_at, updated_at) DESC')
+        return $query->orderByRaw('COALESCE(completed_at, first_completed_at, updated_at) DESC')
             ->orderByDesc('id');
     }
 

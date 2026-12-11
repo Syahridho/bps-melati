@@ -30,6 +30,8 @@ export function statusLabel(status: StatusType): string {
     switch (status) {
         case 'baru':
             return 'Baru';
+        case 'dibuka_kembali':
+            return 'Dibuka Kembali';
         case 'respon_awal':
             return 'Respon Awal';
         case 'respon_substantif':

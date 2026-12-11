@@ -85,7 +85,11 @@ function DistributionInline({ item }: { item: SocialImportHistoryItem }) {
     }
 
     if (item.fetched === 0) {
-        return <span className="text-muted-foreground text-xs">Tidak ada komentar baru</span>;
+        return (
+            <span className="text-muted-foreground text-xs">
+                {item.platform === 'instagram_dm' ? 'Tidak ada DM baru' : 'Tidak ada komentar baru'}
+            </span>
+        );
     }
 
     if (!summary || !summary.has_data) {
@@ -200,6 +204,9 @@ export function SocialImportHistoryModal({ open, onOpenChange, refreshSignal = 0
                                 </SelectItem>
                                 <SelectItem value="instagram" className="text-xs">
                                     Instagram
+                                </SelectItem>
+                                <SelectItem value="instagram_dm" className="text-xs">
+                                    Instagram DM
                                 </SelectItem>
                             </SelectContent>
                         </Select>

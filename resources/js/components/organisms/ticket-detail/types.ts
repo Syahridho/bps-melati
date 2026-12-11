@@ -1,7 +1,7 @@
-import { type ReplyQuoteInfo } from '@/types/incoming-reports';
+import { type ReplyChannelsInfo, type ReplyQuoteInfo, type TicketStatusHistoryItem } from '@/types/incoming-reports';
 
 export type TicketClassification = 'pengaduan' | 'aspirasi' | 'permintaan_informasi';
-export type TicketStatus = 'baru' | 'respon_awal' | 'respon_substantif' | 'selesai';
+export type TicketStatus = 'baru' | 'dibuka_kembali' | 'respon_awal' | 'respon_substantif' | 'selesai';
 
 export interface TicketAttachmentItem {
     id: number;
@@ -49,6 +49,7 @@ export interface TicketResponseEntry {
     ticket_id?: number;
     is_other_ticket?: boolean;
     target_username?: string | null;
+    reply_target_username?: string | null;
     target_ticket_number?: string | null;
     target_ticket_url?: string | null;
     type: string;
@@ -58,9 +59,14 @@ export interface TicketResponseEntry {
     is_reporter?: boolean;
     is_other_party?: boolean;
     ig_username?: string | null;
+    ig_comment_id?: string | null;
+    dm_already_sent?: boolean;
     is_system?: boolean;
     is_internal?: boolean;
     source?: string | null;
+    channel_type?: string | null;
+    is_echo?: boolean;
+    reply_channels?: ReplyChannelsInfo | null;
     is_from_ig_direct?: boolean;
     ig_deleted_at?: string | null;
     source_response_id?: number | null;
@@ -100,6 +106,7 @@ export interface TicketDetailData {
     version?: number;
     is_read?: boolean;
     source_app?: string;
+    channel_type?: 'comment' | 'dm' | string | null;
     channel?: string;
     external_permalink?: string | null;
     created_by_name?: string | null;
@@ -109,6 +116,11 @@ export interface TicketDetailData {
     assignment_mode?: 'free' | 'claim' | 'round_robin';
     is_orphaned?: boolean;
     completed_at?: string | null;
+    first_completed_at?: string | null;
+    last_reopened_at?: string | null;
+    reopen_count?: number;
+    has_been_completed?: boolean;
+    status_histories?: TicketStatusHistoryItem[];
     closed_reason?: string | null;
     rating?: number | null;
     rating_source?: 'reporter' | 'auto' | null;

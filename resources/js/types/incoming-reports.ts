@@ -3,9 +3,9 @@ import { type SharedData } from '@/types';
 import { type ChannelGroup } from '@/types/input-data';
 
 export type Classification = 'pengaduan' | 'aspirasi' | 'permintaan_informasi';
-export type Status = 'baru' | 'respon_awal' | 'respon_substantif' | 'selesai';
+export type Status = 'baru' | 'dibuka_kembali' | 'respon_awal' | 'respon_substantif' | 'selesai';
 export type ResponseType = 'respon_awal' | 'respon_substantif' | 'balasan_pelapor';
-export type RealtimeStatus = 'baru' | 'respon_awal' | 'respon_substantif' | 'selesai';
+export type RealtimeStatus = 'baru' | 'dibuka_kembali' | 'respon_awal' | 'respon_substantif' | 'selesai';
 export type ClosedReason = 'reporter' | 'staff' | 'auto_close';
 export type FilterTab =
     | 'semua'
@@ -21,6 +21,15 @@ export type FilterTab =
     | 'tanpa_pic'
     | 'tanpa_pic_kosong';
 
+export interface TicketStatusHistoryItem {
+    id: number;
+    from_status: string | null;
+    to_status: string;
+    reason: string;
+    trigger_author: string | null;
+    occurred_at: string | null;
+}
+
 export interface Attachment {
     id: number;
     original_name: string;
@@ -34,6 +43,7 @@ export interface TicketResponseItem {
     ticket_id?: number;
     is_other_ticket?: boolean;
     target_username?: string | null;
+    reply_target_username?: string | null;
     target_ticket_number?: string | null;
     target_ticket_url?: string | null;
     type: ResponseType | string;
@@ -43,9 +53,14 @@ export interface TicketResponseItem {
     is_reporter?: boolean;
     is_other_party?: boolean;
     ig_username?: string | null;
+    ig_comment_id?: string | null;
+    dm_already_sent?: boolean;
     is_system?: boolean;
     is_internal?: boolean;
     source?: string | null;
+    channel_type?: string | null;
+    is_echo?: boolean;
+    reply_channels?: ReplyChannelsInfo | null;
     is_from_ig_direct?: boolean;
     ig_deleted_at?: string | null;
     source_response_id?: number | null;
@@ -191,6 +206,9 @@ export interface InboxTicketItem {
     reporter_wa: string | null;
     content: string;
     status: Status;
+    has_been_completed?: boolean;
+    reopen_count?: number;
+    last_reopened_at?: string | null;
     is_pengawasan?: boolean;
     is_flagged?: boolean;
     flagged_at?: string | null;
@@ -200,6 +218,8 @@ export interface InboxTicketItem {
     version: number;
     is_read: boolean;
     source_app: string;
+    channel_type?: 'comment' | 'dm' | string | null;
+    has_dm_responses?: boolean;
     channel: string;
     thread_ticket_count?: number;
     created_at: string;
@@ -259,6 +279,8 @@ export interface TicketDetail {
     version: number;
     is_read: boolean;
     source_app: string;
+    channel_type?: 'comment' | 'dm' | string | null;
+    has_dm_responses?: boolean;
     channel: string;
     created_by_name: string | null;
     assigned_to?: number | null;
@@ -267,6 +289,11 @@ export interface TicketDetail {
     assignment_mode?: 'free' | 'claim' | 'round_robin';
     is_orphaned?: boolean;
     completed_at: string | null;
+    first_completed_at?: string | null;
+    last_reopened_at?: string | null;
+    reopen_count?: number;
+    has_been_completed?: boolean;
+    status_histories?: TicketStatusHistoryItem[];
     closed_reason: ClosedReason | null;
     rating?: number | null;
     rating_source?: 'reporter' | 'auto' | null;
@@ -367,6 +394,33 @@ export interface InstagramThread {
     } | null;
 }
 
+export interface ReplyChannelsInfo {
+    default_channel: 'comment' | 'dm';
+    target_type: 'comment' | 'dm';
+    is_development_mode: boolean;
+    target_username: string | null;
+    comment: {
+        available: boolean;
+        reason: string | null;
+        via: string | null;
+    };
+    dm: {
+        available: boolean;
+        reason: string | null;
+        info: string | null;
+        via: 'private_reply' | 'send_api' | null;
+        remaining_label: string | null;
+        expires_at: string | null;
+        target_igsid: string | null;
+        target_external_id: string | null;
+    };
+    both: {
+        available: boolean;
+        reason: string | null;
+        via: string | null;
+    };
+}
+
 export interface PrivateReplyEligibilityInfo {
     supported: boolean;
     eligible: boolean;
@@ -401,6 +455,7 @@ export interface ShowProps extends SharedData {
     claim_block_reason?: string | null;
     replyDelivery?: ReplyDeliveryInfo;
     privateReply?: PrivateReplyEligibilityInfo;
+    replyChannels?: ReplyChannelsInfo | null;
     youtubeConnected?: boolean | null;
     instagramThread?: InstagramThread | null;
     from?: 'input-data' | 'incoming-reports' | 'my-reports';

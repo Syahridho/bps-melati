@@ -2,6 +2,7 @@
 
 namespace App\Services\Social;
 
+use App\Support\WibDate;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
@@ -69,7 +70,8 @@ class FacebookCommentFetcher implements SocialCommentFetcher
                 $commentsResponse = Http::retry(3, 200)->timeout(30)->get(
                     "https://graph.facebook.com/{$version}/{$postId}/comments",
                     [
-                        'fields' => 'id,message,from{id,name},created_time,permalink_url',
+                        'fields' => 'id,message,from{id,name},created_time,permalink_url,parent{id}',
+                        'filter' => 'stream',
                         'limit' => 100,
                         'access_token' => $token,
                     ]
@@ -101,7 +103,7 @@ class FacebookCommentFetcher implements SocialCommentFetcher
                     continue;
                 }
 
-                $occurredAt = Carbon::parse((string) ($comment['created_time'] ?? now()->toIso8601String()));
+                $occurredAt = WibDate::parse((string) ($comment['created_time'] ?? now()->toIso8601String()));
                 if ($since !== null && $occurredAt->lessThanOrEqualTo($since)) {
                     continue;
                 }
@@ -112,6 +114,7 @@ class FacebookCommentFetcher implements SocialCommentFetcher
                 }
 
                 $from = is_array($comment['from'] ?? null) ? $comment['from'] : [];
+                $parentCommentId = is_array($comment['parent'] ?? null) ? ($comment['parent']['id'] ?? null) : null;
 
                 $result[] = new NormalizedSocialComment(
                     platform: 'facebook',
@@ -122,6 +125,7 @@ class FacebookCommentFetcher implements SocialCommentFetcher
                     authorName: $this->sanitizeAuthorName($from['name'] ?? null),
                     content: $text,
                     occurredAt: $occurredAt,
+                    parentCommentId: is_string($parentCommentId) && $parentCommentId !== '' ? $parentCommentId : null,
                 );
             }
         }
@@ -215,7 +219,8 @@ class FacebookCommentFetcher implements SocialCommentFetcher
 
         for ($page = 0; $page < 50 && count($result) < $maxComments; $page++) {
             $query = [
-                'fields' => 'id,message,from{id,name},created_time,permalink_url',
+                'fields' => 'id,message,from{id,name},created_time,permalink_url,parent{id}',
+                'filter' => 'stream',
                 'limit' => 100,
                 'access_token' => $token,
             ];
@@ -240,12 +245,13 @@ class FacebookCommentFetcher implements SocialCommentFetcher
                     continue;
                 }
 
-                $occurredAt = Carbon::parse((string) ($comment['created_time'] ?? now()->toIso8601String()));
+                $occurredAt = WibDate::parse((string) ($comment['created_time'] ?? now()->toIso8601String()));
                 if ($occurredAt->lt($since) || $occurredAt->gt($until)) {
                     continue;
                 }
 
                 $from = is_array($comment['from'] ?? null) ? $comment['from'] : [];
+                $parentCommentId = is_array($comment['parent'] ?? null) ? ($comment['parent']['id'] ?? null) : null;
 
                 $result[] = new NormalizedSocialComment(
                     platform: 'facebook',
@@ -256,6 +262,7 @@ class FacebookCommentFetcher implements SocialCommentFetcher
                     authorName: $this->sanitizeAuthorName($from['name'] ?? null),
                     content: $text,
                     occurredAt: $occurredAt,
+                    parentCommentId: is_string($parentCommentId) && $parentCommentId !== '' ? $parentCommentId : null,
                 );
 
                 if (count($result) >= $maxComments) {

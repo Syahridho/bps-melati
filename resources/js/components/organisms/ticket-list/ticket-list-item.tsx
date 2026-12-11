@@ -56,12 +56,26 @@ export const TicketListItem = memo(function TicketListItem({ ticket, isPopoverOp
                                 <CheckCircle2 className="size-3" />
                                 Selesai
                             </Badge>
+                        ) : ticket.status === 'dibuka_kembali' ? (
+                            <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-400">
+                                {statusLabel(ticket.status)}
+                            </Badge>
                         ) : ticket.status !== 'baru' ? (
                             <Badge variant="outline" className="text-[10px]">
                                 {statusLabel(ticket.status)}
                             </Badge>
                         ) : null}
-                        <span className="text-muted-foreground text-[10px]">{ticket.channel}</span>
+                        <span className="text-muted-foreground text-[10px]">
+                            {ticket.channel === 'Instagram' && ticket.channel_type === 'dm' ? 'Instagram · DM' : ticket.channel}
+                        </span>
+                        {!ticket.is_read && ticket.has_dm_responses && (
+                            <Badge
+                                variant="outline"
+                                className="border-fuchsia-500/40 bg-fuchsia-500/10 text-[10px] text-fuchsia-700 dark:text-fuchsia-300"
+                            >
+                                DM baru
+                            </Badge>
+                        )}
                         {ticket.assigned_to_name && (
                             <Badge variant="outline" className="gap-1 text-[10px]">
                                 <UserRound className="size-3" />

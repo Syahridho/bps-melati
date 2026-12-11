@@ -3,9 +3,12 @@
 namespace App\Support;
 
 use App\Enums\EmailStatus;
+use App\Enums\SocialReplyStatus;
+use App\Models\SocialReplyDelivery;
 use App\Models\Ticket;
 use App\Models\TicketResponse;
 use App\Services\Social\DeliveryStatus;
+use App\Services\Social\ReplyChannelResolver;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
@@ -125,9 +128,11 @@ class TicketResponsePayload
             $quoted = $response->replyTo;
             $quotedAuthor = $quoted->is_system
                 ? 'Sistem'
-                : ($quoted->source === 'instagram_direct'
-                    ? ($quoted->ig_username ? '@'.ltrim($quoted->ig_username, '@') : 'Instagram')
-                    : ($quoted->user?->name ?? ($ticket->reporter_name ?: 'Pelapor')));
+                : ($quoted->ig_username
+                    ? '@'.ltrim($quoted->ig_username, '@')
+                    : ($quoted->source === 'instagram_direct'
+                        ? 'Instagram'
+                        : ($quoted->user?->name ?? ($ticket->reporter_name ?: 'Pelapor'))));
             $replyTo = [
                 'kind' => 'response',
                 'id' => $quoted->id,
@@ -176,6 +181,17 @@ class TicketResponsePayload
             }
         }
 
+        $replyTargetUsername = null;
+        if (! $isReporter && ! $isInternal && ! $isSystem) {
+            $rawTarget = $response->target_username
+                ?? ($response->replyTo?->user_id === null ? $response->replyTo?->ig_username : null)
+                ?? $response->replyToTicket?->instagramUsername()
+                ?? $socialDelivery?->tag_username;
+            if (is_string($rawTarget) && trim($rawTarget) !== '') {
+                $replyTargetUsername = ltrim(trim($rawTarget), '@');
+            }
+        }
+
         $routePrefix = auth()->user()?->isAdmin() ? 'dashboard.admin' : 'dashboard.operator';
 
         $result = [
@@ -183,6 +199,7 @@ class TicketResponsePayload
             'ticket_id' => $response->ticket_id,
             'is_other_ticket' => $targetTicket !== null || ($response->ticket_id !== $ticket->id && $targetUsername !== null),
             'target_username' => $targetUsername,
+            'reply_target_username' => $replyTargetUsername,
             'target_ticket_number' => $targetTicket?->ticket_number,
             'target_ticket_url' => $targetTicket !== null
                 ? route("{$routePrefix}.incoming-reports.show", ['ticketNumber' => $targetTicket->ticket_number])
@@ -191,9 +208,25 @@ class TicketResponsePayload
             'is_reporter' => $isReporter,
             'is_other_party' => $isOtherParty,
             'ig_username' => $response->ig_username,
+            'ig_comment_id' => $response->ig_comment_id,
+            'dm_already_sent' => ($isReporter && $ticket->socialPlatform() === 'instagram' && filled($response->ig_comment_id))
+                ? SocialReplyDelivery::query()
+                    ->where('platform', 'instagram')
+                    ->where('target_external_id', (string) $response->ig_comment_id)
+                    ->where(function ($q): void {
+                        $q->where('dm_status', SocialReplyStatus::Sent->value)
+                            ->orWhereNotNull('dm_message_id');
+                    })
+                    ->exists()
+                : false,
             'is_system' => $isSystem,
             'is_internal' => $isInternal,
             'source' => $response->source,
+            'channel_type' => $response->channel_type,
+            'is_echo' => (bool) $response->is_echo,
+            'reply_channels' => ($includeOriginal && $isReporter && $ticket->socialPlatform() !== null)
+                ? app(ReplyChannelResolver::class)->resolve($ticket, null, $response)
+                : null,
             'is_from_ig_direct' => $isInstagramDirect,
             'ig_deleted_at' => $response->ig_deleted_at?->toIso8601String(),
             'source_response_id' => $response->source_response_id,

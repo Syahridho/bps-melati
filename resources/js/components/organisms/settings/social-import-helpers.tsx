@@ -48,6 +48,7 @@ export const PLATFORMS: {
     { key: 'youtube', label: 'YouTube', icon: YoutubeLogo },
     { key: 'facebook', label: 'Facebook', icon: FacebookLogo },
     { key: 'instagram', label: 'Instagram', icon: InstagramLogo },
+    { key: 'instagram_dm', label: 'Instagram DM', icon: InstagramLogo },
 ];
 
 export const PLATFORM_KEYS = PLATFORMS.map((platform) => platform.key);
@@ -67,6 +68,7 @@ export const STATUS_LABELS: Record<SocialImportState, string> = {
     queued: 'Menunggu',
     running: 'Berjalan',
     success: 'Selesai',
+    completed: 'Selesai',
     failed: 'Gagal',
     cancelled: 'Dibatalkan',
 };
@@ -77,6 +79,7 @@ export const STATUS_BADGE_CLASSES: Record<SocialImportState, string> = {
     queued: 'border-border bg-muted/50 text-foreground',
     running: 'border-border bg-muted/50 text-foreground',
     success: 'border-border bg-muted/50 text-foreground',
+    completed: 'border-border bg-muted/50 text-foreground',
     failed: 'border-destructive/40 bg-destructive/10 text-destructive',
     cancelled: 'border-border bg-muted/50 text-muted-foreground',
 };

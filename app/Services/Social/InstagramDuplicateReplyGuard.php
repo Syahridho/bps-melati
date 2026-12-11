@@ -26,9 +26,19 @@ class InstagramDuplicateReplyGuard
      *     message?: string
      * }
      */
-    public function check(Ticket $ticket, string $message, ?int $replyToTicketId = null): array
-    {
+    public function check(
+        Ticket $ticket,
+        string $message,
+        ?int $replyToTicketId = null,
+        ?int $replyToResponseId = null,
+        string $replyChannel = 'comment',
+    ): array {
         if ($ticket->socialPlatform() !== 'instagram') {
+            return ['duplicate' => false];
+        }
+
+        // Balasan DM tidak boleh diblokir oleh riwayat balasan komentar publik.
+        if ($replyChannel === 'dm') {
             return ['duplicate' => false];
         }
 
@@ -36,7 +46,8 @@ class InstagramDuplicateReplyGuard
         $this->syncService->syncTicketThread($ticket);
         $ticket->refresh();
 
-        $targetUsername = $this->resolveTargetUsername($ticket, $message, $replyToTicketId);
+        $targetResponse = $replyToResponseId !== null ? TicketResponse::query()->find($replyToResponseId) : null;
+        $targetUsername = $this->resolveTargetUsername($ticket, $message, $replyToTicketId, $targetResponse);
         if ($targetUsername === null) {
             return ['duplicate' => false];
         }
@@ -62,12 +73,6 @@ class InstagramDuplicateReplyGuard
             fn (Ticket $t): bool => ltrim(mb_strtolower((string) ($t->instagramUsername() ?? '')), '@') === $normalizedTarget
         );
 
-        $latestTargetAt = $targetTickets
-            ->map(fn (Ticket $t) => $t->external_occurred_at ?? $t->created_at)
-            ->filter()
-            ->sortByDesc(fn (Carbon $d): int => $d->getTimestamp())
-            ->first();
-
         $targetTicketIds = $targetTickets->pluck('id')->all();
         $threadTicketIds = $threadTickets->pluck('id')->push($ticket->id)->unique()->all();
 
@@ -85,16 +90,52 @@ class InstagramDuplicateReplyGuard
             ->orderByDesc('created_at')
             ->get();
 
+        // Hitung waktu komentar TERAKHIR dari target (baik sebagai Ticket maupun TicketResponse pelapor).
+        $targetTimes = $targetTickets
+            ->map(fn (Ticket $t) => $t->external_occurred_at ?? $t->created_at)
+            ->filter();
+
+        if ($targetResponse !== null) {
+            $respTime = $targetResponse->sent_at ?? $targetResponse->created_at;
+            if ($respTime !== null) {
+                $targetTimes->push($respTime);
+            }
+        }
+
+        foreach ($responses as $r) {
+            if ($r->user_id !== null || $r->source === 'instagram_direct') {
+                continue;
+            }
+            $rHandle = ltrim(mb_strtolower((string) ($r->ig_username ?? '')), '@');
+            if ($rHandle === $normalizedTarget) {
+                $rAt = $r->sent_at ?? $r->created_at;
+                if ($rAt !== null) {
+                    $targetTimes->push($rAt);
+                }
+            }
+        }
+
+        $latestTargetAt = $targetTimes
+            ->sortByDesc(fn (Carbon $d): int => $d->getTimestamp())
+            ->first();
+
         foreach ($responses as $resp) {
+            // Hanya balasan resmi (petugas atau akun resmi langsung dari IG), bukan komentar pelapor.
+            if ($resp->user_id === null && $resp->source !== 'instagram_direct') {
+                continue;
+            }
+
             $respAt = $resp->sent_at ?? $resp->created_at;
             if ($respAt !== null && $latestTargetAt !== null && $respAt->lessThan($latestTargetAt)) {
                 continue;
             }
 
             $matchesTarget = false;
-            if (preg_match('/^@([A-Za-z0-9_.]+)/', trim((string) $resp->message), $m) === 1) {
+            if ($replyToResponseId !== null && $resp->reply_to_id !== null && (int) $resp->reply_to_id === $replyToResponseId) {
+                $matchesTarget = true;
+            } elseif (preg_match('/^@([A-Za-z0-9_.]+)/', trim((string) $resp->message), $m) === 1) {
                 $matchesTarget = ltrim(mb_strtolower($m[1]), '@') === $normalizedTarget;
-            } elseif ($resp->reply_to_ticket_id !== null && in_array($resp->reply_to_ticket_id, $targetTicketIds, true)) {
+            } elseif ($replyToResponseId === null && $resp->reply_to_ticket_id !== null && in_array($resp->reply_to_ticket_id, $targetTicketIds, true)) {
                 $matchesTarget = true;
             }
 
@@ -122,8 +163,12 @@ class InstagramDuplicateReplyGuard
         return ['duplicate' => false];
     }
 
-    private function resolveTargetUsername(Ticket $ticket, string $message, ?int $replyToTicketId): ?string
+    private function resolveTargetUsername(Ticket $ticket, string $message, ?int $replyToTicketId, ?TicketResponse $targetResponse = null): ?string
     {
+        if ($targetResponse !== null && $targetResponse->user_id === null && filled($targetResponse->ig_username)) {
+            return ltrim(trim((string) $targetResponse->ig_username), '@');
+        }
+
         if (preg_match('/^@([A-Za-z0-9_.]+)/', trim($message), $m) === 1) {
             return ltrim($m[1], '@');
         }

@@ -77,7 +77,7 @@ export function EmailStatusBadge({ status, sentAt, failedAt, error }: EmailStatu
                     <span
                         aria-live="polite"
                         className={cn(
-                            'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-all duration-200',
+                            'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-all duration-200',
                             c.className,
                         )}
                     >

@@ -4,6 +4,7 @@ namespace App\Actions;
 
 use App\Models\Setting;
 use App\Models\Ticket;
+use App\Models\TicketStatusHistory;
 use App\Services\AuditLogger;
 use App\Services\TicketCacheInvalidator;
 use App\Support\AppSettings;
@@ -253,6 +254,10 @@ class AutoCloseTickets
                     return false;
                 }
 
+                if ($ticket->last_staff_response_at->copy()->addDays($days)->isFuture()) {
+                    return false;
+                }
+
                 // Cek ulang di dalam lock: kalau pelapor membalas sejak titik
                 // awal hitungan, tiket ini tidak lagi layak ditutup.
                 $hasLaterReporterReply = $ticket->responses()
@@ -266,10 +271,13 @@ class AutoCloseTickets
                 }
 
                 $completedAt = now();
+                $previousStatus = $ticket->status;
 
                 // Jangan menimpa rating yang sudah diberikan pelapor sebelum
-                // tiket ditutup otomatis.
-                $applyRating = $this->shouldApplyAutoRating() && $ticket->rating === null;
+                // tiket ditutup otomatis atau pada siklus sebelumnya.
+                $applyRating = $this->shouldApplyAutoRating()
+                    && $ticket->rating === null
+                    && $ticket->first_completed_at === null;
 
                 $ticket->responses()->create([
                     'user_id' => null,
@@ -285,12 +293,22 @@ class AutoCloseTickets
                     ->update([
                         'status' => 'selesai',
                         'completed_at' => $completedAt,
+                        'first_completed_at' => $ticket->first_completed_at ?? $completedAt,
+                        'has_been_completed' => true,
                         'closed_reason' => self::CLOSED_REASON,
                     ]);
 
                 if ($updated !== 1) {
                     return false;
                 }
+
+                TicketStatusHistory::query()->create([
+                    'ticket_id' => $ticket->id,
+                    'from_status' => $previousStatus,
+                    'to_status' => 'selesai',
+                    'reason' => 'auto_close',
+                    'created_at' => $completedAt,
+                ]);
 
                 if ($applyRating) {
                     $this->saveAutoRating((int) $ticket->id, $completedAt);

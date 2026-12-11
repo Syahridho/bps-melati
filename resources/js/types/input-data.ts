@@ -4,7 +4,7 @@ import { FormEvent } from 'react';
 import { SharedData } from '.';
 
 export type ClassificationType = 'pengaduan' | 'aspirasi' | 'permintaan_informasi';
-export type StatusType = 'baru' | 'respon_awal' | 'respon_substantif' | 'selesai';
+export type StatusType = 'baru' | 'dibuka_kembali' | 'respon_awal' | 'respon_substantif' | 'selesai';
 export type FilterTab =
     | 'semua'
     | 'pengaduan'

@@ -48,6 +48,7 @@ export default function ShowIncomingReportsView() {
         activeAssignmentMode = 'free',
         replyDelivery,
         privateReply = null,
+        replyChannels = null,
         youtubeConnected = null,
         instagramThread = null,
     } = usePage<ShowProps>().props;
@@ -280,7 +281,17 @@ export default function ShowIncomingReportsView() {
 
                 <TicketInfoGrid fields={buildTicketInfoFields(detailData)} />
 
-                {live.status === 'selesai' && live.completedAt && <CompletedStamp completedAt={live.completedAt} rating={live.rating} />}
+                {(live.status === 'selesai' && live.completedAt) ||
+                (detailData.has_been_completed && (detailData.first_completed_at || detailData.completed_at)) ? (
+                    <CompletedStamp
+                        completedAt={(live.completedAt || detailData.first_completed_at || detailData.completed_at) as string}
+                        rating={live.rating}
+                        reopened={live.status !== 'selesai' && Boolean(detailData.has_been_completed)}
+                        firstCompletedAt={detailData.first_completed_at}
+                        lastReopenedAt={detailData.last_reopened_at}
+                        reopenCount={detailData.reopen_count ?? 0}
+                    />
+                ) : null}
 
                 <TicketContentCard
                     title={detailData.title}
@@ -347,6 +358,7 @@ export default function ShowIncomingReportsView() {
                     storeResponseUrl={route(`${routePrefix}.incoming-reports.responses.store`, { ticket: ticket.id })}
                     instagramThread={instagramThread}
                     responses={detailData.responses}
+                    statusHistories={detailData.status_histories}
                     readOnly={false}
                     showReplyForm={showReplyForm}
                     canReply={Boolean(perms.reply)}
@@ -426,9 +438,11 @@ export default function ShowIncomingReportsView() {
                                 viewers={live.viewers}
                                 typingNames={live.typingNames}
                                 socialPlatform={extractSocialPlatform(ticket.source_app)}
+                                channelType={detailData.channel_type}
                                 reporterName={ticket.reporter_name}
                                 replyDelivery={replyDelivery}
                                 privateReply={privateReply}
+                                replyChannels={replyChannels}
                                 youtubeConnected={youtubeConnected}
                                 replyToTicketId={replyBubble?.id ?? currentBubble?.id ?? ticket.id}
                                 replyToUsername={replyBubble?.username ?? currentBubble?.username ?? null}
@@ -449,6 +463,10 @@ export default function ShowIncomingReportsView() {
                           Number(detailData.assigned_to) !== Number(auth.user.id) ? (
                             <p className="text-muted-foreground text-sm">
                                 Laporan ini ditangani oleh <span className="text-foreground font-medium">{detailData.assigned_to_name}</span>.
+                            </p>
+                        ) : live.status === 'selesai' ? (
+                            <p className="text-muted-foreground text-xs">
+                                Laporan selesai. Jika pelapor bertanya lagi, laporan akan dibuka kembali otomatis.
                             </p>
                         ) : undefined
                     }

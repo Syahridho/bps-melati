@@ -2,6 +2,7 @@
 
 namespace App\Services\Social;
 
+use App\Support\WibDate;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Carbon;
@@ -137,7 +138,7 @@ class InstagramCommentFetcher implements SocialCommentFetcher
                 $timestamp = (string) ($media['timestamp'] ?? '');
                 if ($timestamp !== '') {
                     try {
-                        $mediaTime = Carbon::parse($timestamp);
+                        $mediaTime = WibDate::parse($timestamp);
                         if ($mediaTime->lt($mediaBufferCutoff)) {
                             $stop = true;
 
@@ -240,7 +241,7 @@ class InstagramCommentFetcher implements SocialCommentFetcher
             return;
         }
 
-        $occurredAt = Carbon::parse((string) ($comment['timestamp'] ?? now()->toIso8601String()));
+        $occurredAt = WibDate::parse((string) ($comment['timestamp'] ?? now()->toIso8601String()));
         if ($occurredAt->lt($since) || $occurredAt->gt($until)) {
             return;
         }
@@ -417,7 +418,7 @@ class InstagramCommentFetcher implements SocialCommentFetcher
             return;
         }
 
-        $occurredAt = Carbon::parse((string) ($comment['timestamp'] ?? now()->toIso8601String()));
+        $occurredAt = WibDate::parse((string) ($comment['timestamp'] ?? now()->toIso8601String()));
         if ($since !== null && $occurredAt->lessThanOrEqualTo($since)) {
             return;
         }
@@ -490,7 +491,7 @@ class InstagramCommentFetcher implements SocialCommentFetcher
                 $timestamp = (string) ($media['timestamp'] ?? '');
                 if ($timestamp !== '') {
                     try {
-                        $occurredAt = Carbon::parse($timestamp);
+                        $occurredAt = WibDate::parse($timestamp);
                         if ($occurredAt->lt($cutoff)) {
                             $stop = true;
 

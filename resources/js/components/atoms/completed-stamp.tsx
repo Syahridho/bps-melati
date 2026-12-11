@@ -5,10 +5,27 @@ import { useId } from 'react';
 interface CompletedStampProps {
     completedAt: string; // ISO string
     rating?: number | null;
+    reopened?: boolean;
+    firstCompletedAt?: string | null;
+    lastReopenedAt?: string | null;
+    reopenCount?: number;
 }
 
-export default function CompletedStamp({ completedAt, rating }: CompletedStampProps) {
+export default function CompletedStamp({
+    completedAt,
+    rating,
+    reopened = false,
+    firstCompletedAt,
+    lastReopenedAt,
+    reopenCount = 0,
+}: CompletedStampProps) {
     const starCount = rating && rating >= 1 && rating <= 5 ? rating : 0;
+    const displayCompletedAt = firstCompletedAt || completedAt;
+    const reopenTooltip = reopened
+        ? `Pernah diselesaikan pada ${formatFullDate(displayCompletedAt)}.${
+              lastReopenedAt ? ` Dibuka kembali pada ${formatFullDate(lastReopenedAt)}` : ''
+          }${reopenCount > 0 ? ` (kali ke-${reopenCount}).` : '.'}`
+        : undefined;
     // id unik untuk filter SVG (titik dua dari useId dibuang supaya aman dipakai di url(#...))
     const filterId = `stamp-rough-${useId().replace(/:/g, '')}`;
 
@@ -33,11 +50,17 @@ export default function CompletedStamp({ completedAt, rating }: CompletedStampPr
             }
         >
             {/* Waktu selesai (kiri) */}
-            <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex min-w-0 items-center gap-2.5" title={reopenTooltip}>
                 <Clock className="text-muted-foreground size-4 shrink-0" />
                 <div className="min-w-0 leading-tight">
-                    <p className="text-muted-foreground text-xs">Waktu Selesai</p>
-                    <p className="text-foreground truncate text-sm font-medium">{formatFullDate(completedAt)}</p>
+                    <p className="text-muted-foreground text-xs">{reopened ? 'Pernah Selesai' : 'Waktu Selesai'}</p>
+                    <p className="text-foreground truncate text-sm font-medium">{formatFullDate(displayCompletedAt)}</p>
+                    {reopened && lastReopenedAt && (
+                        <p className="text-muted-foreground mt-0.5 text-[11px]">
+                            Dibuka kembali {formatFullDate(lastReopenedAt)}
+                            {reopenCount > 0 ? ` (kali ke-${reopenCount})` : ''}
+                        </p>
+                    )}
                 </div>
             </div>
 
@@ -47,10 +70,14 @@ export default function CompletedStamp({ completedAt, rating }: CompletedStampPr
                 <div className="motion-safe:animate-[stamp-in_var(--stamp-duration)_ease-out]">
                     <svg
                         viewBox="-8 -8 216 128"
-                        className="h-20 w-auto rotate-[10deg] overflow-visible stroke-red-600 opacity-90 sm:h-24 lg:h-28 dark:stroke-red-500"
+                        className={
+                            reopened
+                                ? 'h-20 w-auto rotate-[10deg] overflow-visible stroke-slate-400 opacity-60 sm:h-24 lg:h-28 dark:stroke-slate-500'
+                                : 'h-20 w-auto rotate-[10deg] overflow-visible stroke-red-600 opacity-90 sm:h-24 lg:h-28 dark:stroke-red-500'
+                        }
                         fill="none"
                         role="img"
-                        aria-label="Laporan selesai"
+                        aria-label={reopened ? 'Laporan pernah selesai dan dibuka kembali' : 'Laporan selesai'}
                     >
                         <defs>
                             {/* Efek cap: tepi sedikit bergelombang + bintik tinta */}
@@ -77,7 +104,7 @@ export default function CompletedStamp({ completedAt, rating }: CompletedStampPr
                                 fontWeight="900"
                                 letterSpacing="3"
                                 stroke="none"
-                                className="fill-red-600 dark:fill-red-500"
+                                className={reopened ? 'fill-slate-400 dark:fill-slate-500' : 'fill-red-600 dark:fill-red-500'}
                                 style={{ fontFamily: "Impact, 'Arial Black', system-ui, sans-serif" }}
                             >
                                 SELESAI
@@ -105,7 +132,11 @@ export default function CompletedStamp({ completedAt, rating }: CompletedStampPr
                                                     letterSpacing="2"
                                                     strokeWidth="0.9"
                                                     paintOrder="stroke fill"
-                                                    className="fill-[var(--rating-star)] stroke-red-700 dark:stroke-red-500"
+                                                    className={
+                                                        reopened
+                                                            ? 'fill-slate-400 stroke-slate-500 opacity-60 dark:fill-slate-500 dark:stroke-slate-400'
+                                                            : 'fill-[var(--rating-star)] stroke-red-700 dark:stroke-red-500'
+                                                    }
                                                     style={{ fontFamily: "Impact, 'Arial Black', system-ui, sans-serif" }}
                                                 >
                                                     ★

@@ -68,6 +68,10 @@ class CheckTicketController extends Controller
                     'channel' => $t->channel?->name ?? '-',
                     'created_at' => $t->created_at->toIso8601String(),
                     'completed_at' => $t->completed_at?->toIso8601String(),
+                    'first_completed_at' => $t->first_completed_at?->toIso8601String(),
+                    'last_reopened_at' => $t->last_reopened_at?->toIso8601String(),
+                    'reopen_count' => (int) ($t->reopen_count ?? 0),
+                    'has_been_completed' => (bool) $t->has_been_completed,
                     'closed_reason' => $t->closed_reason,
                     'rating' => $t->rating,
                     'rating_comment' => $filter->censor($t->rating_comment ?? ''),
@@ -196,9 +200,11 @@ class CheckTicketController extends Controller
     {
         $ticket = Ticket::where('ticket_number', $ticketNumber)->firstOrFail();
 
+        $ratingLocked = $ticket->has_been_completed || $ticket->rating !== null || $ticket->first_completed_at !== null;
+
         $validated = $request->validate([
             'access_code' => ['nullable', 'string'],
-            ...$completeTicket->ratingRules(),
+            ...($ratingLocked ? [] : $completeTicket->ratingRules()),
         ]);
 
         if (blank($ticket->access_code)) {

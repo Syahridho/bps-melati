@@ -18,7 +18,7 @@ function formatTime(value: string | null): string {
         return '';
     }
 
-    return date.toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+    return `${date.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'medium', timeStyle: 'short' })} WIB`;
 }
 
 export function InstagramThreadView({ thread, canReply, onReply }: InstagramThreadProps) {

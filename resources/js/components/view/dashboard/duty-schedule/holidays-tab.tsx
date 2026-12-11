@@ -129,9 +129,7 @@ export default function HolidaysTab({ holidays, holidayYear, holidayTypes, proce
                 </CardHeader>
                 <CardContent className="overflow-x-auto">
                     {holidays.length === 0 ? (
-                        <p className="text-muted-foreground text-sm">
-                            Belum ada hari libur pada tahun ini. Tambahkan lewat formulir di atas.
-                        </p>
+                        <p className="text-muted-foreground text-sm">Belum ada hari libur pada tahun ini. Tambahkan lewat formulir di atas.</p>
                     ) : (
                         <Table>
                             <TableHeader>

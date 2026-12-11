@@ -4,7 +4,8 @@ import { type Classification, type Status } from '@/types/incoming-reports';
 export { formatFileSize };
 
 export function formatFullDate(dateStr: string): string {
-    return new Date(dateStr).toLocaleDateString('id-ID', {
+    const formatted = new Date(dateStr).toLocaleDateString('id-ID', {
+        timeZone: 'Asia/Jakarta',
         weekday: 'long',
         day: 'numeric',
         month: 'long',
@@ -12,6 +13,8 @@ export function formatFullDate(dateStr: string): string {
         hour: '2-digit',
         minute: '2-digit',
     });
+
+    return `${formatted} WIB`;
 }
 
 export function isImageMime(mimeType: string, fileName: string): boolean {
@@ -77,6 +80,8 @@ export function statusLabel(status: Status): string {
     switch (status) {
         case 'baru':
             return 'Baru';
+        case 'dibuka_kembali':
+            return 'Dibuka Kembali';
         case 'respon_awal':
             return 'Respon Awal';
         case 'respon_substantif':
@@ -90,6 +95,8 @@ export function statusVariant(status: Status): 'default' | 'secondary' | 'outlin
     switch (status) {
         case 'baru':
             return 'default';
+        case 'dibuka_kembali':
+            return 'secondary';
         case 'respon_awal':
             return 'secondary';
         case 'respon_substantif':

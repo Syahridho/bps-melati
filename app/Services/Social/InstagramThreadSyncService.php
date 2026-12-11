@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\TicketAssignmentService;
 use App\Services\TicketCacheInvalidator;
+use App\Services\TicketLifecycleService;
 use App\Support\SafeBroadcast;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\QueryException;
@@ -131,7 +132,11 @@ class InstagramThreadSyncService
 
         $tickets = Ticket::query()
             ->where('source_app', 'social_instagram')
-            ->whereNotIn('status', ['selesai', 'ditutup'])
+            ->where('status', '!=', 'ditutup')
+            ->where(function ($query): void {
+                $query->where('status', '!=', 'selesai')
+                    ->orWhere('completed_at', '>=', now()->subDays(30));
+            })
             ->whereNotNull('ig_comment_id')
             ->latest('updated_at')
             ->limit($limit * 2)
@@ -587,22 +592,26 @@ class InstagramThreadSyncService
         }
 
         if (! $isBackfill) {
-            $lockedRoot = Ticket::query()->whereKey($rootTicket->id)->lockForUpdate()->first();
-            if ($lockedRoot !== null) {
-                $updates = [
-                    'is_read' => false,
-                    'completed_at' => null,
-                    'closed_reason' => null,
-                ];
-                if ($lockedRoot->status === 'selesai') {
-                    $hasSubstantif = $lockedRoot->responses()
-                        ->where('is_internal', false)
-                        ->where('type', 'respon_substantif')
-                        ->exists();
-                    $updates['status'] = $hasSubstantif ? 'respon_substantif' : 'respon_awal';
+            $rootHandle = ltrim(mb_strtolower((string) $rootTicket->instagramUsername()), '@');
+            $senderHandle = ltrim(mb_strtolower((string) $username), '@');
+            $isOtherParty = $senderHandle !== '' && $rootHandle !== '' && $senderHandle !== $rootHandle;
+
+            $freshRoot = $rootTicket->fresh();
+            if ($freshRoot !== null && $freshRoot->status === 'selesai') {
+                app(TicketLifecycleService::class)->reopenFromInboundMessage(
+                    $freshRoot,
+                    $response,
+                    $occurredAt,
+                    $username !== null && $username !== '' ? '@'.$username : null,
+                    $commentId,
+                    $isOtherParty,
+                );
+            } else {
+                $lockedRoot = Ticket::query()->whereKey($rootTicket->id)->lockForUpdate()->first();
+                if ($lockedRoot !== null) {
+                    $lockedRoot->update(['is_read' => false]);
+                    $lockedRoot->touch();
                 }
-                $lockedRoot->update($updates);
-                $lockedRoot->touch();
             }
         }
 

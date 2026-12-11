@@ -76,7 +76,7 @@ export default function CheckView() {
                         <div className="space-y-6">
                             <CheckTicketSummary ticket={ticket} copied={copied} onCopy={handleCopy} onPreviewAttachment={attachmentPreview.preview} />
 
-                            {ticket.status === 'selesai' && hasRatingFeedback(ticket) && (
+                            {hasRatingFeedback(ticket) && (
                                 <CheckRatingSummary rating={ticket.rating} comment={ticket.rating_comment} />
                             )}
 
@@ -123,7 +123,7 @@ export default function CheckView() {
                         defaultAccessCode={ticket.access_code}
                         accessCodeRequired={accessCodeRequired}
                         error={pageErrors?.access_code || pageErrors?.message}
-                        ratingEnabled={ratingEnabled ?? rating_enabled ?? false}
+                        ratingEnabled={Boolean((ratingEnabled ?? rating_enabled ?? false) && !ticket.has_been_completed && ticket.rating === null)}
                     />
                 )}
 

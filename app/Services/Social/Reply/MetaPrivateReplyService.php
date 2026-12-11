@@ -73,21 +73,107 @@ class MetaPrivateReplyService
 
         $url = "https://graph.facebook.com/{$version}{$endpoint}";
 
+        return $this->dispatchMessageRequest(
+            $platform,
+            $endpoint,
+            $url,
+            $token,
+            $externalCommentId,
+            [
+                'recipient' => ['comment_id' => $externalCommentId],
+                'message' => ['text' => $message],
+            ],
+            $connectTimeout,
+            $timeout,
+        );
+    }
+
+    public function sendDirectMessage(string $igsid, string $message): PrivateReplyResult
+    {
+        $igsid = trim($igsid);
+        if ($igsid === '') {
+            return PrivateReplyResult::fail(
+                errorMessage: 'IGSID pengirim tidak ditemukan untuk mengirim DM.',
+                errorCode: 'missing_igsid',
+            );
+        }
+
+        $igUserId = trim((string) config('services.meta.ig_user_id', ''));
+        if ($igUserId === '') {
+            return PrivateReplyResult::fail(
+                errorMessage: 'Instagram Business User ID belum dikonfigurasi.',
+                errorCode: 'missing_ig_user_id',
+            );
+        }
+
+        if (trim((string) config('services.meta.page_token', '')) === '') {
+            return PrivateReplyResult::fail(
+                errorMessage: 'Token akses Meta belum dikonfigurasi.',
+                errorCode: 'missing_token',
+            );
+        }
+
+        $pageId = trim((string) config('services.meta.page_id', ''));
+        $token = app(MetaTokenService::class)->resolvePageToken($pageId !== '' ? $pageId : null);
+        if ($token === null) {
+            return PrivateReplyResult::fail(
+                errorMessage: 'Page Access Token Meta belum tersedia atau tidak valid.',
+                errorCode: 'missing_page_token',
+            );
+        }
+
+        $version = trim((string) config('services.meta.graph_version', 'v19.0'));
+        $timeout = max(5, (int) config('services.social_import.reply.timeout', 15));
+        $connectTimeout = max(2, (int) config('services.social_import.reply.connect_timeout', 5));
+        $endpoint = "/{$igUserId}/messages";
+        $url = "https://graph.facebook.com/{$version}{$endpoint}";
+
+        Log::info('[IG-DM-SEND] Mengirim DM via Send API.', [
+            'endpoint' => $endpoint,
+            'recipient_igsid' => $igsid,
+        ]);
+
+        return $this->dispatchMessageRequest(
+            'instagram',
+            $endpoint,
+            $url,
+            $token,
+            $igsid,
+            [
+                'recipient' => ['id' => $igsid],
+                'message' => ['text' => $message],
+                'messaging_type' => 'RESPONSE',
+            ],
+            $connectTimeout,
+            $timeout,
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function dispatchMessageRequest(
+        string $platform,
+        string $endpoint,
+        string $url,
+        string $token,
+        string $targetId,
+        array $payload,
+        int $connectTimeout,
+        int $timeout,
+    ): PrivateReplyResult {
         try {
             $response = Http::withToken($token)
                 ->acceptJson()
                 ->asJson()
                 ->connectTimeout($connectTimeout)
                 ->timeout($timeout)
-                ->post($url, [
-                    'recipient' => ['comment_id' => $externalCommentId],
-                    'message' => ['text' => $message],
-                ]);
+                ->post($url, $payload);
         } catch (ConnectionException $e) {
             Log::warning('Koneksi ke Meta Graph API timeout/terputus saat mengirim DM.', [
                 'platform' => $platform,
                 'endpoint' => $endpoint,
-                'target_external_id' => $externalCommentId,
+                'target_external_id' => $targetId,
                 'error' => $e->getMessage(),
             ]);
 
@@ -101,7 +187,7 @@ class MetaPrivateReplyService
             Log::warning('Gagal mengirim DM lewat Meta Graph API.', [
                 'platform' => $platform,
                 'endpoint' => $endpoint,
-                'target_external_id' => $externalCommentId,
+                'target_external_id' => $targetId,
                 'error' => $e->getMessage(),
             ]);
 
@@ -121,7 +207,7 @@ class MetaPrivateReplyService
                 Log::warning('Meta Graph API merespons sukses tanpa message_id saat mengirim DM.', [
                     'platform' => $platform,
                     'endpoint' => $endpoint,
-                    'target_external_id' => $externalCommentId,
+                    'target_external_id' => $targetId,
                 ]);
 
                 return PrivateReplyResult::fail(
@@ -131,13 +217,20 @@ class MetaPrivateReplyService
                 );
             }
 
+            Log::info('[IG-DM-SEND] DM berhasil dikirim via Meta Graph API.', [
+                'platform' => $platform,
+                'endpoint' => $endpoint,
+                'message_id' => $messageId,
+                'recipient_id' => $recipientId !== '' ? $recipientId : null,
+            ]);
+
             return PrivateReplyResult::ok(
                 messageId: $messageId,
                 recipientId: $recipientId !== '' ? $recipientId : null,
             );
         }
 
-        return $this->mapErrorResponse($platform, $endpoint, $externalCommentId, $response);
+        return $this->mapErrorResponse($platform, $endpoint, $targetId, $response);
     }
 
     private function mapErrorResponse(string $platform, string $endpoint, string $externalCommentId, Response $response): PrivateReplyResult
@@ -182,6 +275,15 @@ class MetaPrivateReplyService
             );
         }
 
+        if ($subcode === 2534022 || preg_match('/2534022|24.?hour/i', $rawMessage) === 1) {
+            return PrivateReplyResult::fail(
+                errorMessage: 'Jendela 24 jam sudah berakhir. Pelapor perlu mengirim DM lagi.',
+                errorCode: $code,
+                errorSubcode: $subcode,
+                rawError: $rawSummary,
+            );
+        }
+
         if ((int) $code === 2018278 || $subcode === 2018278 || preg_match('/outside.*window|2018278/i', $rawMessage) === 1) {
             return PrivateReplyResult::fail(
                 errorMessage: 'Jendela waktu 7 hari untuk mengirim DM ke komentar ini sudah lewat. Balas di komentar.',
@@ -193,7 +295,7 @@ class MetaPrivateReplyService
 
         if (in_array((int) $code, [10, 200], true)) {
             return PrivateReplyResult::fail(
-                errorMessage: 'Izin DM belum disetujui atau penerima bukan akun ber-peran di aplikasi Meta (mode pengembangan).',
+                errorMessage: 'Izin instagram_manage_messages belum disetujui atau penerima belum menjadi Instagram Tester di aplikasi Meta (mode pengembangan).',
                 errorCode: $code,
                 errorSubcode: $subcode,
                 rawError: $rawSummary,

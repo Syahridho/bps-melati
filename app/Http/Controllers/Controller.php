@@ -104,6 +104,8 @@ abstract class Controller
             'version' => $ticket->version,
             'is_read' => $ticket->is_read,
             'source_app' => $ticket->source_app,
+            'channel_type' => $ticket->channel_type ?? 'comment',
+            'sender_igsid' => $ticket->sender_igsid,
             'channel' => $ticket->channel?->name ?? '-',
             'external_permalink' => $ticket->external_permalink,
             'created_by_name' => $ticket->creator?->name,
@@ -113,6 +115,10 @@ abstract class Controller
             'assignment_mode' => $ticket->assignment_mode,
             'is_orphaned' => $ticket->isOrphaned(),
             'completed_at' => $ticket->completed_at?->toIso8601String(),
+            'first_completed_at' => $ticket->first_completed_at?->toIso8601String(),
+            'last_reopened_at' => $ticket->last_reopened_at?->toIso8601String(),
+            'reopen_count' => (int) ($ticket->reopen_count ?? 0),
+            'has_been_completed' => (bool) $ticket->has_been_completed,
             'closed_reason' => $ticket->closed_reason,
             'rating' => $ticket->rating,
             'rating_comment' => $ticket->rating_comment,
@@ -138,6 +144,18 @@ abstract class Controller
                 'url' => Storage::url($attachment->path),
             ]),
             'responses' => $responsesPayload,
+            'status_histories' => $ticket->statusHistories()
+                ->get()
+                ->map(fn ($history): array => [
+                    'id' => $history->id,
+                    'from_status' => $history->from_status,
+                    'to_status' => $history->to_status,
+                    'reason' => $history->reason,
+                    'trigger_author' => $history->trigger_author,
+                    'occurred_at' => $history->created_at?->toIso8601String(),
+                ])
+                ->values()
+                ->all(),
             'has_any_profanity' => $hasAnyProfanity,
         ], $profanity);
     }

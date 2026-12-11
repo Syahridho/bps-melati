@@ -5,6 +5,7 @@ namespace App\Services\Social;
 use App\Models\InstagramThread;
 use App\Models\Ticket;
 use App\Models\TicketResponse;
+use App\Support\WibDate;
 use Illuminate\Support\Carbon;
 
 class InstagramReplyQuoteResolver
@@ -169,7 +170,7 @@ class InstagramReplyQuoteResolver
             $resolved = $this->resolveForMessage(
                 $thread,
                 (string) $response->message,
-                Carbon::parse($at),
+                WibDate::parse($at),
                 excludeResponseId: $response->id,
             );
 

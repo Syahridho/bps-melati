@@ -98,11 +98,21 @@ function buildStatusMap(source?: Partial<SocialImportStatusMap> | null): SocialI
 }
 
 function summaryText(status: SocialImportStatus): string {
-    const parts = [
-        `${numberFormatter.format(status.fetched)} diambil`,
-        `${numberFormatter.format(status.created)} laporan baru`,
-        `${numberFormatter.format(status.skipped)} dilewati`,
-    ];
+    const parts =
+        status.platform === 'instagram_dm'
+            ? [
+                  `${numberFormatter.format(status.fetched)} diambil`,
+                  `${numberFormatter.format(status.created)} laporan baru`,
+                  `${numberFormatter.format(status.appended ?? 0)} ditambahkan ke tiket lama`,
+                  `${numberFormatter.format(status.reopened ?? 0)} dibuka kembali`,
+                  `${numberFormatter.format(status.echo ?? 0)} balasan akun resmi`,
+                  `${numberFormatter.format(status.skipped)} dilewati`,
+              ]
+            : [
+                  `${numberFormatter.format(status.fetched)} diambil`,
+                  `${numberFormatter.format(status.created)} laporan baru`,
+                  `${numberFormatter.format(status.skipped)} dilewati`,
+              ];
 
     const reasons = Object.entries(status.skipped_reasons ?? {})
         .filter(([, count]) => count > 0)
@@ -619,7 +629,7 @@ export function SocialImportCard({ initialStatuses, initialSummary, backfillConf
                                                 <Badge variant="outline" className={STATUS_BADGE_CLASSES[status.status]}>
                                                     {status.status === 'running' && <LoaderCircle className="mr-1 size-3 animate-spin" />}
                                                     {status.status === 'queued' && <Clock className="mr-1 size-3" />}
-                                                    {STATUS_LABELS[status.status]}
+                                                    {STATUS_LABELS[status.status] ?? status.status}
                                                 </Badge>
                                                 {status.is_backfill && status.since && status.until ? (
                                                     <span className="text-muted-foreground text-[11px]">
@@ -646,14 +656,25 @@ export function SocialImportCard({ initialStatuses, initialSummary, backfillConf
                                                     )}
                                                 </div>
                                             )}
-                                            {!running && !isPending && (status.status === 'success' || status.status === 'cancelled') && status.started_at && (
+                                            {!running && !isPending && (status.status === 'success' || status.status === 'completed' || status.status === 'cancelled') && status.started_at && (
                                                 <div className="space-y-1.5">
                                                     <p className="text-muted-foreground text-xs">{summaryText(status)}</p>
+                                                    {key === 'instagram_dm' && status.fetched > 0 && status.created === 0 ? (
+                                                        <p className="text-muted-foreground text-[11px]">
+                                                            {(status.appended ?? 0) + (status.reopened ?? 0) > 0
+                                                                ? 'Semua DM ditambahkan ke tiket yang sudah ada.'
+                                                                : 'Semua DM sudah pernah diambil atau dilewati.'}
+                                                        </p>
+                                                    ) : null}
                                                     <ClassificationDistributionBar
                                                         summary={status.classification_summary}
                                                         compact
                                                         emptyText={
-                                                            status.fetched === 0 ? 'Tidak ada komentar baru.' : 'Sebaran klasifikasi belum tersedia.'
+                                                            status.fetched === 0
+                                                                ? key === 'instagram_dm'
+                                                                    ? 'Meta mengembalikan 0 percakapan. Periksa izin pesan, token, dan role Instagram Tester (mode Development).'
+                                                                    : 'Tidak ada komentar baru.'
+                                                                : 'Sebaran klasifikasi belum tersedia.'
                                                         }
                                                     />
                                                 </div>

@@ -19,6 +19,7 @@ use App\Models\TicketResponse;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\ReplyDeliveryPolicy;
+use App\Services\Social\ComposeReplyText;
 use App\Services\Social\InstagramReplyTargetResolver;
 use App\Support\SafeBroadcast;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -51,6 +52,7 @@ class ReplyToTicket
      */
     private const STATUS_RANK = [
         'baru' => 0,
+        'dibuka_kembali' => 0,
         'respon_awal' => 1,
         'respon_substantif' => 2,
         'selesai' => 3,
@@ -68,13 +70,18 @@ class ReplyToTicket
         $replyToId = isset($payload['reply_to_id']) && $payload['reply_to_id'] !== '' ? (int) $payload['reply_to_id'] : null;
         $replyToTicketId = isset($payload['reply_to_ticket_id']) && $payload['reply_to_ticket_id'] !== '' ? (int) $payload['reply_to_ticket_id'] : null;
         $forceInternal = (bool) ($payload['force_internal'] ?? false);
+        $sendToSocial = array_key_exists('send_to_social', $payload) ? (bool) $payload['send_to_social'] : true;
+        $replyChannel = in_array((string) ($payload['reply_channel'] ?? 'comment'), ['comment', 'dm', 'both'], true)
+            ? (string) ($payload['reply_channel'] ?? 'comment')
+            : 'comment';
+        $extraTags = is_array($payload['extra_tags'] ?? null) ? $payload['extra_tags'] : [];
         $idempotencyKey = $this->normalizeKey($payload['idempotency_key'] ?? null);
         $expectedVersion = isset($payload['expected_version']) && $payload['expected_version'] !== ''
             ? (int) $payload['expected_version']
             : null;
 
         // Layer 1: lock Redis agar request kembar tidak berlomba masuk ke row lock.
-        return Cache::lock("ticket:{$ticket->id}:reply", 10)->block(5, function () use ($ticket, $actor, $type, $message, $sourceResponseId, $replyToId, $replyToTicketId, $forceInternal, $idempotencyKey, $expectedVersion, $attachments): ReplyResult {
+        return Cache::lock("ticket:{$ticket->id}:reply", 10)->block(5, function () use ($ticket, $actor, $type, $message, $sourceResponseId, $replyToId, $replyToTicketId, $forceInternal, $sendToSocial, $replyChannel, $extraTags, $idempotencyKey, $expectedVersion, $attachments): ReplyResult {
             // Replay idempoten: key yang sama sudah pernah berhasil disimpan.
             $replayed = $this->findByKey($ticket->id, $idempotencyKey);
 
@@ -88,7 +95,7 @@ class ReplyToTicket
             }
 
             try {
-                return DB::transaction(function () use ($ticket, $actor, $type, $message, $sourceResponseId, $replyToId, $replyToTicketId, $forceInternal, $idempotencyKey, $expectedVersion, $attachments): ReplyResult {
+                return DB::transaction(function () use ($ticket, $actor, $type, $message, $sourceResponseId, $replyToId, $replyToTicketId, $forceInternal, $sendToSocial, $replyChannel, $extraTags, $idempotencyKey, $expectedVersion, $attachments): ReplyResult {
                     // Kunci baris tiket: semua penulis lain untuk tiket ini ikut antre.
                     $locked = Ticket::whereKey($ticket->id)->lockForUpdate()->firstOrFail();
 
@@ -129,15 +136,46 @@ class ReplyToTicket
                         ? EmailStatus::Skipped
                         : EmailStatus::Pending;
 
+                    $finalMessage = (string) $message;
+                    $targetUsername = null;
+                    if (! $isInternal && $locked->socialPlatform() === 'instagram') {
+                        $igResolver = app(InstagramReplyTargetResolver::class);
+                        $bubble = $locked;
+                        if ($replyToTicketId !== null && $replyToTicketId !== $locked->id) {
+                            $candidateTicket = Ticket::find($replyToTicketId);
+                            if ($candidateTicket !== null
+                                && $candidateTicket->socialPlatform() === 'instagram'
+                                && (string) $candidateTicket->external_parent_id === (string) $locked->external_parent_id) {
+                                $bubble = $candidateTicket;
+                            }
+                        }
+
+                        $replyToResp = $replyToId !== null ? TicketResponse::find($replyToId) : null;
+                        $respHandle = ($replyToResp !== null && $replyToResp->user_id === null)
+                            ? ltrim(trim((string) $replyToResp->ig_username), '@')
+                            : '';
+
+                        $candidateUsername = $respHandle !== '' ? $respHandle : $bubble->instagramUsername();
+                        if ($candidateUsername !== null && ! $igResolver->isOwnAccount($candidateUsername)) {
+                            $targetUsername = ltrim(trim($candidateUsername), '@');
+                        }
+
+                        if ($sendToSocial && $replyChannel !== 'dm' && $locked->channel_type !== 'dm' && config('services.social_import.reply.enabled', true)) {
+                            $normalizedExtra = $igResolver->normalizeExtraTags($bubble, $extraTags);
+                            $finalMessage = app(ComposeReplyText::class)->compose($finalMessage, $targetUsername, $normalizedExtra);
+                        }
+                    }
+
                     $response = TicketResponse::create([
                         'ticket_id' => $locked->id,
                         'source_response_id' => $sourceResponseId,
                         'reply_to_id' => $replyToId,
                         'reply_to_ticket_id' => $replyToTicketId,
+                        'target_username' => $targetUsername,
                         'user_id' => $actor->id,
                         'type' => $type,
                         'is_internal' => $isInternal,
-                        'message' => $message,
+                        'message' => $finalMessage,
                         'idempotency_key' => $idempotencyKey,
                         'sent_at' => now(),
                         'email_status' => $initialEmailStatus,
@@ -162,6 +200,10 @@ class ReplyToTicket
 
                     if ($newRank > $currentRank) {
                         $updates['status'] = $type;
+                    }
+
+                    if (! $isInternal) {
+                        $updates['last_staff_response_at'] = $response->sent_at ?? now();
                     }
 
                     if ($expectedVersion !== null && $expectedVersion !== $locked->version) {
@@ -259,10 +301,27 @@ class ReplyToTicket
             $extraTags = $socialPlatform === 'instagram'
                 ? $resolver->normalizeExtraTags($bubble, $extraTags)
                 : [];
-            $username = $socialPlatform === 'instagram' ? $bubble->instagramUsername() : null;
+            $replyToResponse = ($socialPlatform === 'instagram' && $response->reply_to_id !== null)
+                ? TicketResponse::find($response->reply_to_id)
+                : null;
+            $responseUsername = ($replyToResponse instanceof TicketResponse && $replyToResponse->user_id === null)
+                ? ltrim(trim((string) $replyToResponse->ig_username), '@')
+                : '';
+
+            if ($replyToResponse instanceof TicketResponse && $replyToResponse->user_id === null && $responseUsername === '') {
+                Log::warning('Username target balasan Instagram tidak ditemukan; fallback ke pelapor utama.', [
+                    'ticket_id' => $ticket->id,
+                    'reply_to_id' => $replyToResponse->id,
+                ]);
+            }
+
+            $username = $socialPlatform === 'instagram'
+                ? ($responseUsername !== '' ? $responseUsername : $bubble->instagramUsername())
+                : null;
             $tagUsername = $username !== null && ! $resolver->isOwnAccount($username) ? $username : null;
 
-            $sendComment = in_array($replyChannel, ['comment', 'both'], true);
+            $isDmTicket = $socialPlatform === 'instagram' && $ticket->channel_type === 'dm';
+            $sendComment = $isDmTicket ? false : in_array($replyChannel, ['comment', 'both'], true);
             $sendDm = in_array($replyChannel, ['dm', 'both'], true) && in_array($socialPlatform, ['facebook', 'instagram'], true);
             $effectiveChannel = $sendDm ? ($sendComment ? 'both' : 'dm') : 'comment';
 
@@ -276,13 +335,15 @@ class ReplyToTicket
                     'status' => $sendComment ? SocialReplyStatus::Pending : SocialReplyStatus::Skipped,
                     'dm_status' => $sendDm ? SocialReplyStatus::Pending : null,
                     'idempotency_key' => 'social:'.$response->id.':'.$socialPlatform,
-                    'reply_to_ticket_id' => $socialPlatform === 'instagram' ? $bubble->id : null,
-                    'tag_username' => $tagUsername,
-                    'extra_tags' => $extraTags !== [] ? $extraTags : null,
+                    'reply_to_ticket_id' => ($socialPlatform === 'instagram' && ! $isDmTicket) ? $bubble->id : null,
+                    'tag_username' => $isDmTicket ? null : $tagUsername,
+                    'extra_tags' => ($extraTags !== [] && ! $isDmTicket) ? $extraTags : null,
                     'tag_requested' => $socialPlatform === 'facebook' && $sendComment ? $tagReporter : false,
-                    'target_external_id' => (string) ($socialPlatform === 'instagram'
-                        ? ($bubble->instagramTargetCommentId() ?? $ticket->external_id)
-                        : $ticket->external_id),
+                    'target_external_id' => (string) ($isDmTicket
+                        ? ($ticket->sender_igsid ?: $ticket->external_id)
+                        : ($socialPlatform === 'instagram'
+                            ? ($bubble->instagramTargetCommentId() ?? $ticket->external_id)
+                            : $ticket->external_id)),
                     'attempts' => 0,
                     'dm_attempts' => 0,
                     'queued_at' => now(),

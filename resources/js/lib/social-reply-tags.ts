@@ -39,3 +39,22 @@ export function buildFacebookTagPreview(message: string, reporterName?: string |
 
     return body !== '' ? `@${cleanName} ${body}` : `@${cleanName}`;
 }
+
+/**
+ * Pecah teks menjadi segmen biasa dan token @mention untuk dirender aman
+ * sebagai React elements tanpa innerHTML/XSS.
+ */
+export function splitTextWithMentions(text: string): Array<{ text: string; isMention: boolean }> {
+    if (!text) {
+        return [];
+    }
+
+    const parts = text.split(/(@[A-Za-z0-9_.]+)/g);
+
+    return parts
+        .filter((part) => part.length > 0)
+        .map((part) => ({
+            text: part,
+            isMention: /^@[A-Za-z0-9_.]+$/.test(part),
+        }));
+}

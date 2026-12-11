@@ -6,6 +6,7 @@ use App\Events\InboxUpdated;
 use App\Events\TicketClosedByReporter;
 use App\Events\TicketUpdated;
 use App\Models\Ticket;
+use App\Models\TicketStatusHistory;
 use App\Models\User;
 use App\Support\AppSettings;
 use App\Support\SafeBroadcast;
@@ -86,15 +87,31 @@ class CompleteTicketByReporter
             }
 
             $completedAt = now();
+            $previousStatus = $locked->status;
 
-            $locked->update([
+            $payload = [
                 'status' => 'selesai',
                 'completed_at' => $completedAt,
+                'first_completed_at' => $locked->first_completed_at ?? $completedAt,
+                'has_been_completed' => true,
                 'closed_reason' => 'reporter',
-                'rating' => $rating,
-                'rating_comment' => $comment,
-                'rated_at' => ($rating !== null || $comment !== null) ? $completedAt : null,
-                'rating_source' => $rating !== null ? AutoCloseTickets::RATING_SOURCE_REPORTER : null,
+            ];
+
+            if ($locked->rating === null && $locked->first_completed_at === null) {
+                $payload['rating'] = $rating;
+                $payload['rating_comment'] = $comment;
+                $payload['rated_at'] = ($rating !== null || $comment !== null) ? $completedAt : null;
+                $payload['rating_source'] = $rating !== null ? AutoCloseTickets::RATING_SOURCE_REPORTER : null;
+            }
+
+            $locked->update($payload);
+
+            TicketStatusHistory::query()->create([
+                'ticket_id' => $locked->id,
+                'from_status' => $previousStatus,
+                'to_status' => 'selesai',
+                'reason' => 'reporter',
+                'created_at' => $completedAt,
             ]);
 
             return true;

@@ -1,7 +1,7 @@
 import { type SharedData } from '@/types';
 
 export type Classification = 'pengaduan' | 'aspirasi' | 'permintaan_informasi';
-export type Status = 'baru' | 'respon_awal' | 'respon_substantif' | 'selesai';
+export type Status = 'baru' | 'dibuka_kembali' | 'respon_awal' | 'respon_substantif' | 'selesai';
 
 export interface Attachment {
     id: number;
@@ -38,6 +38,10 @@ export interface TicketDetail {
     channel: string;
     created_at: string;
     completed_at: string | null;
+    first_completed_at?: string | null;
+    last_reopened_at?: string | null;
+    reopen_count?: number;
+    has_been_completed?: boolean;
     closed_reason: 'reporter' | 'staff' | 'auto_close' | null;
     rating: number | null;
     rating_comment: string | null;

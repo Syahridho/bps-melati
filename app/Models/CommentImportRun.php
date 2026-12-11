@@ -33,6 +33,9 @@ class CommentImportRun extends Model
         'cancel_requested_at',
         'fetched',
         'created',
+        'appended',
+        'reopened',
+        'echo',
         'skipped',
         'skipped_reasons',
         'pengaduan_count',
@@ -61,6 +64,9 @@ class CommentImportRun extends Model
             'cancel_requested_at' => 'datetime',
             'fetched' => 'integer',
             'created' => 'integer',
+            'appended' => 'integer',
+            'reopened' => 'integer',
+            'echo' => 'integer',
             'skipped' => 'integer',
             'skipped_reasons' => 'array',
             'pengaduan_count' => 'integer',
@@ -160,7 +166,7 @@ class CommentImportRun extends Model
     public static function aggregateSummary(string $period = '7d', string $platform = 'all', string $source = 'all'): array
     {
         $period = in_array($period, ['today', '7d', '30d', 'all'], true) ? $period : '7d';
-        $platform = in_array($platform, ['all', 'youtube', 'facebook', 'instagram'], true) ? $platform : 'all';
+        $platform = in_array($platform, ['all', 'youtube', 'facebook', 'instagram', 'instagram_dm'], true) ? $platform : 'all';
         $source = in_array($source, ['all', 'manual', 'schedule'], true) ? $source : 'all';
 
         $version = (string) Cache::rememberForever(
@@ -304,7 +310,7 @@ class CommentImportRun extends Model
         return [
             'id' => $latest->id,
             'platform' => $platform,
-            'status' => $latest->status,
+            'status' => self::normalizeStatus($latest->status),
             'is_backfill' => (bool) $latest->is_backfill,
             'range_preset' => $latest->range_preset ?? 'latest',
             'since' => $latest->since?->toIso8601String(),
@@ -315,6 +321,9 @@ class CommentImportRun extends Model
             'finished_at' => $latest->finished_at?->toIso8601String(),
             'fetched' => (int) $latest->fetched,
             'created' => (int) $latest->created,
+            'appended' => (int) ($latest->appended ?? 0),
+            'reopened' => (int) ($latest->reopened ?? 0),
+            'echo' => (int) ($latest->echo ?? 0),
             'skipped' => (int) $latest->skipped,
             'skipped_reasons' => (array) ($latest->skipped_reasons ?? []),
             'trigger_source' => $latest->resolvedTriggerSource(),
@@ -326,6 +335,15 @@ class CommentImportRun extends Model
         ];
     }
 
+    public static function normalizeStatus(?string $status): string
+    {
+        return match ($status) {
+            'completed' => 'success',
+            null, '' => 'idle',
+            default => $status,
+        };
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -334,13 +352,16 @@ class CommentImportRun extends Model
         return [
             'id' => $this->id,
             'platform' => $this->platform,
-            'status' => $this->status,
+            'status' => self::normalizeStatus($this->status),
             'is_backfill' => (bool) $this->is_backfill,
             'range_preset' => $this->range_preset ?? 'latest',
             'since' => $this->since?->toIso8601String(),
             'until' => $this->until?->toIso8601String(),
             'fetched' => (int) $this->fetched,
             'created' => (int) $this->created,
+            'appended' => (int) ($this->appended ?? 0),
+            'reopened' => (int) ($this->reopened ?? 0),
+            'echo' => (int) ($this->echo ?? 0),
             'skipped' => (int) $this->skipped,
             'skipped_reasons' => (array) ($this->skipped_reasons ?? []),
             'media_total' => (int) $this->media_total,
@@ -379,7 +400,7 @@ class CommentImportRun extends Model
         string $status = 'all',
         int $perPage = 10,
     ): array {
-        $platform = in_array($platform, ['all', 'youtube', 'facebook', 'instagram'], true) ? $platform : 'all';
+        $platform = in_array($platform, ['all', 'youtube', 'facebook', 'instagram', 'instagram_dm'], true) ? $platform : 'all';
         $source = in_array($source, ['all', 'manual', 'schedule'], true) ? $source : 'all';
         $status = in_array($status, ['all', 'success', 'failed', 'running', 'cancelled'], true) ? $status : 'all';
         $perPage = max(5, min(25, $perPage));

@@ -23,7 +23,7 @@ class RunSocialImportRequest extends FormRequest
         $maxLimit = max(100, (int) config('services.social_import.backfill.max_comments_limit', 20000));
 
         return [
-            'platform' => ['required', 'string', Rule::in(['youtube', 'facebook', 'instagram', 'all'])],
+            'platform' => ['required', 'string', Rule::in(['youtube', 'facebook', 'instagram', 'instagram_dm', 'all'])],
             'preset' => ['nullable', 'string', Rule::in(self::PRESETS)],
             'since' => ['required_if:preset,custom', 'nullable', 'date'],
             'until' => ['required_if:preset,custom', 'nullable', 'date'],

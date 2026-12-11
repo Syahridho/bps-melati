@@ -21,6 +21,8 @@ return [
         'max_length' => (int) env('SOCIAL_REPLY_FB_MAX_LENGTH', 8000),
     ],
 
+    'reopen_on_other_party' => (bool) env('SOCIAL_REOPEN_ON_OTHER_PARTY', true),
+
     /*
     |--------------------------------------------------------------------------
     | Pola teks yang tidak boleh tampil publik
