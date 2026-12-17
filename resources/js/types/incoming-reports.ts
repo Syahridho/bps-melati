@@ -395,7 +395,7 @@ export interface InstagramThread {
 }
 
 export interface ReplyChannelsInfo {
-    default_channel: 'comment' | 'dm';
+    default_channel: 'comment' | 'dm' | 'both';
     target_type: 'comment' | 'dm';
     is_development_mode: boolean;
     target_username: string | null;
@@ -408,6 +408,7 @@ export interface ReplyChannelsInfo {
         available: boolean;
         reason: string | null;
         info: string | null;
+        warnings?: string[];
         via: 'private_reply' | 'send_api' | null;
         remaining_label: string | null;
         expires_at: string | null;

@@ -1,3 +1,4 @@
+import { OperatorCombobox } from '@/components/operator-combobox';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -358,27 +359,14 @@ export default function WeeklyBoard({ week, operators, processing, onAssign, onR
                                             <Lock className="size-3 shrink-0" />
                                         </div>
                                     ) : (
-                                        <Select
-                                            value={day.schedule ? String(day.schedule.operator.id) : ''}
-                                            onValueChange={(value) => {
-                                                const userId = Number(value);
-                                                if (Number.isFinite(userId) && userId > 0) {
-                                                    askAssign(day, userId);
-                                                }
-                                            }}
+                                        <OperatorCombobox
+                                            operators={operators}
+                                            assignedIds={day.schedule ? [day.schedule.operator.id] : []}
                                             disabled={processing}
-                                        >
-                                            <SelectTrigger className="h-8 w-full text-xs" aria-label={`Pilih operator ${day.weekday}`}>
-                                                <SelectValue placeholder="Pilih operator" />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                {operators.map((operator) => (
-                                                    <SelectItem key={operator.id} value={String(operator.id)}>
-                                                        {operator.name}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
+                                            loading={processing}
+                                            ariaLabel={`Pilih operator ${day.weekday}`}
+                                            onSelect={(userId) => askAssign(day, userId)}
+                                        />
                                     )}
 
                                     {day.can_emergency_override && onEmergencyOverride ? (

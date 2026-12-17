@@ -70,6 +70,7 @@ export interface TicketResponseEntry {
     is_from_ig_direct?: boolean;
     ig_deleted_at?: string | null;
     source_response_id?: number | null;
+    resent_via_comment?: boolean;
     reply_to_id?: number | null;
     reply_to_ticket_id?: number | null;
     reply_to?: ReplyQuoteInfo | null;
@@ -107,6 +108,21 @@ export interface TicketDetailData {
     is_read?: boolean;
     source_app?: string;
     channel_type?: 'comment' | 'dm' | string | null;
+    last_inbound_dm_at?: string | null;
+    dm_window_expires_at?: string | null;
+    creation_reason?: string | null;
+    parent_ticket?: {
+        id: number;
+        ticket_number: string;
+        status: string;
+        url: string;
+    } | null;
+    child_tickets?: Array<{
+        id: number;
+        ticket_number: string;
+        status: string;
+        url: string;
+    }>;
     channel?: string;
     external_permalink?: string | null;
     created_by_name?: string | null;

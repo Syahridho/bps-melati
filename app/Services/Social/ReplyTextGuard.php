@@ -37,17 +37,6 @@ class ReplyTextGuard
 
         if ($platform === 'instagram') {
             $limits = (array) config('social_reply.instagram', []);
-            $maxLength = (int) ($limits['max_length'] ?? 2200);
-            $maxPublicLength = (int) ($limits['max_public_length'] ?? 1000);
-            $composedLength = mb_strlen($this->composePreview($body, $primaryTag, $extraTags));
-
-            if ($composedLength > $maxLength) {
-                return "Balasan melebihi batas {$maxLength} karakter Instagram.";
-            }
-
-            if ($public && mb_strlen($body) > $maxPublicLength) {
-                return "Balasan publik maksimal {$maxPublicLength} karakter (di luar tag @username).";
-            }
 
             if (substr_count($body, '#') > (int) ($limits['max_hashtags'] ?? 30)) {
                 return 'Balasan memuat terlalu banyak hashtag.';

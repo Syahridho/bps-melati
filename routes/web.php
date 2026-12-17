@@ -36,6 +36,8 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('/webhooks/instagram', [InstagramWebhookController::class, 'verify'])->name('webhooks.instagram.verify');
 Route::post('/webhooks/instagram', [InstagramWebhookController::class, 'handle'])->name('webhooks.instagram.handle');
+Route::get('/webhooks/facebook', [InstagramWebhookController::class, 'verify'])->name('webhooks.facebook.verify');
+Route::post('/webhooks/facebook', [InstagramWebhookController::class, 'handle'])->name('webhooks.facebook.handle');
 
 Route::get('/', WelcomeController::class)->name('home');
 Route::get('/privacy-policy', LegalPageController::class)->defaults('slug', 'privacy-policy')->name('legal.privacy');

@@ -11,6 +11,7 @@ use App\Services\AuditLogger;
 use App\Services\Social\QueueHealthService;
 use App\Services\Social\Reply\MetaPrivateReplyService;
 use App\Services\Social\ReplyChannelResolver;
+use App\Services\Social\SocialMessageSplitter;
 use App\Support\SafeBroadcast;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -113,20 +114,13 @@ class SendSocialPrivateReplyJob implements ShouldBeUnique, ShouldQueue
             $resolvedChannels = app(ReplyChannelResolver::class)->resolve($ticket, $bubble, $replyToResponse);
             $dmPlan = $resolvedChannels['dm'];
 
-            if (! $dmPlan['available'] || $dmPlan['via'] === null) {
-                $reason = (string) ($dmPlan['reason'] ?? 'DM tidak tersedia untuk target ini.');
-                $errorCode = str_contains($reason, '24 jam') || str_contains($reason, '7 hari')
-                    ? 'dm_window_expired'
-                    : (str_contains($reason, 'terpakai') ? 'dm_already_sent' : 'dm_unavailable');
-
-                $this->failPermanently($delivery, $ticket, $errorCode, $reason, $errorCode === 'dm_window_expired' ? 2018278 : null);
-
-                return;
-            }
-
-            $via = $dmPlan['via'];
+            $via = $dmPlan['via'] ?? ($ticket->channel_type === 'dm' ? 'send_api' : 'private_reply');
+            $within24h = (bool) ($dmPlan['within_24h'] ?? false);
+            $fallbackIgsid = $delivery->platform === 'facebook'
+                ? trim((string) ($dmPlan['target_igsid'] ?? $ticket->psid ?? ''))
+                : trim((string) ($dmPlan['target_igsid'] ?? $ticket->sender_igsid ?? ''));
             $targetExternalId = $via === 'send_api'
-                ? trim((string) ($dmPlan['target_igsid'] ?? $ticket->sender_igsid ?? $delivery->target_external_id))
+                ? ($fallbackIgsid !== '' ? $fallbackIgsid : trim((string) $delivery->target_external_id))
                 : trim((string) ($dmPlan['target_external_id'] ?? $delivery->target_external_id));
 
             if ($targetExternalId === '') {
@@ -134,7 +128,9 @@ class SendSocialPrivateReplyJob implements ShouldBeUnique, ShouldQueue
                     $delivery,
                     $ticket,
                     'missing_external_id',
-                    $via === 'send_api' ? 'IGSID pengirim tidak ditemukan untuk mengirim DM.' : 'ID komentar asal tidak ditemukan untuk mengirim DM.',
+                    $via === 'send_api'
+                        ? ($delivery->platform === 'facebook' ? 'PSID pengirim tidak ditemukan untuk mengirim DM Facebook.' : 'IGSID pengirim tidak ditemukan untuk mengirim DM.')
+                        : 'ID komentar asal tidak ditemukan untuk mengirim DM.',
                 );
 
                 return;
@@ -151,25 +147,6 @@ class SendSocialPrivateReplyJob implements ShouldBeUnique, ShouldQueue
             }
 
             try {
-                if ($via === 'private_reply') {
-                    // Satu komentar hanya boleh menerima satu private reply.
-                    $alreadySent = SocialReplyDelivery::query()
-                        ->where('id', '!=', $delivery->id)
-                        ->where('platform', $delivery->platform)
-                        ->where('target_external_id', $targetExternalId)
-                        ->where(function ($q): void {
-                            $q->where('dm_status', SocialReplyStatus::Sent->value)
-                                ->orWhereNotNull('dm_message_id');
-                        })
-                        ->exists();
-
-                    if ($alreadySent) {
-                        $this->failPermanently($delivery, $ticket, 'dm_already_sent', 'Komentar ini sudah pernah menerima balasan DM sebelumnya.');
-
-                        return;
-                    }
-                }
-
                 $claimed = SocialReplyDelivery::query()
                     ->whereKey($delivery->id)
                     ->where('dm_status', SocialReplyStatus::Pending->value)
@@ -188,9 +165,35 @@ class SendSocialPrivateReplyJob implements ShouldBeUnique, ShouldQueue
 
                 // Pastikan teks yang dikirim adalah isi balasan admin, bukan label UI.
                 $dmText = trim((string) $response->message);
-                $result = $via === 'send_api'
-                    ? $privateReplyService->sendDirectMessage($targetExternalId, $dmText)
-                    : $privateReplyService->sendPrivateReply($delivery->platform, $targetExternalId, $dmText);
+                $dmChunks = SocialMessageSplitter::splitByBytes($dmText, 1000);
+                $result = null;
+
+                foreach ($dmChunks as $index => $chunk) {
+                    $useSendApiForChunk = $via === 'send_api' || ($index > 0 && $fallbackIgsid !== '');
+                    $recipientForChunk = $useSendApiForChunk && $fallbackIgsid !== '' ? $fallbackIgsid : $targetExternalId;
+
+                    $result = $useSendApiForChunk
+                        ? $privateReplyService->sendDirectMessage($recipientForChunk, $chunk, $within24h, $delivery->platform)
+                        : $privateReplyService->sendPrivateReply($delivery->platform, $targetExternalId, $chunk);
+
+                    // Fallback otomatis: jika private reply ditolak permanen dan IGSID/PSID tersedia, coba Send API.
+                    if (
+                        ! $useSendApiForChunk
+                        && ! ($result->success && filled($result->messageId))
+                        && ! $result->retryable
+                        && in_array($delivery->platform, ['instagram', 'facebook'], true)
+                        && $fallbackIgsid !== ''
+                    ) {
+                        $fallbackResult = $privateReplyService->sendDirectMessage($fallbackIgsid, $chunk, $within24h, $delivery->platform);
+                        if ($fallbackResult->success && filled($fallbackResult->messageId)) {
+                            $result = $fallbackResult;
+                        }
+                    }
+
+                    if (! ($result->success && filled($result->messageId))) {
+                        break;
+                    }
+                }
 
                 if ($result->success && filled($result->messageId)) {
                     $delivery->update([

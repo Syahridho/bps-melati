@@ -25,7 +25,7 @@ export default function MonthlyRecapView({ rows, totals, year, month, status = '
         >
             <div className="flex flex-col gap-4 pb-10">
                 <div className="flex flex-wrap items-center gap-3">
-                    <div className="flex items-center gap-2">
+                    <div className="grid w-full grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
                         <RekapPeriodFilter
                             year={year}
                             years={years}
@@ -34,8 +34,8 @@ export default function MonthlyRecapView({ rows, totals, year, month, status = '
                             monthOrSemesters={months}
                             onMonthOrSemesterChange={(m) => handleParamChange('month', m)}
                             secondaryPlaceholder="Pilih bulan"
-                            yearTriggerClassName="w-36"
-                            secondaryTriggerClassName="w-48"
+                            yearTriggerClassName="w-full sm:w-36"
+                            secondaryTriggerClassName="w-full sm:w-48"
                         />
 
                         <RekapStatusSelect value={status} onValueChange={(val) => handleParamChange('status', val)} />

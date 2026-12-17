@@ -11,6 +11,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { type TimelineReplyTarget } from '@/components/organisms/ticket-detail/unified-chat-timeline';
 import { useInputDataAttachments as useAttachments } from '@/hooks/use-input-data-attachments';
 import { buildFacebookTagPreview, sanitizeFacebookDisplayName } from '@/lib/social-reply-tags';
+import { cn } from '@/lib/utils';
 import {
     PresenceMember,
     type PrivateReplyEligibilityInfo,
@@ -114,7 +115,7 @@ export function IncomingReportsReplyForm({
     const deliveryMode = replyDelivery?.mode ?? 'deliver';
     const isInternalMode = deliveryMode === 'internal';
     const isDisabledMode = deliveryMode === 'disabled';
-    const isDmTicket = socialPlatform === 'instagram' && channelType === 'dm';
+    const isDmTicket = (socialPlatform === 'instagram' || socialPlatform === 'facebook') && channelType === 'dm';
     const allowSocialSend = Boolean(socialPlatform && !isInternalMode && !isDisabledMode);
     const supportsDmChannel = allowSocialSend && (socialPlatform === 'facebook' || socialPlatform === 'instagram');
     const activeTargetUsername = ((replyTarget ? replyTarget.username : replyToUsername) ?? '').replace(/^@+/, '').trim() || null;
@@ -123,15 +124,69 @@ export function IncomingReportsReplyForm({
 
     const commentAvailable = activeChannels ? activeChannels.comment.available : !isDmTicket;
     const commentReason = activeChannels?.comment.reason ?? null;
-    const dmAvailable = activeChannels ? activeChannels.dm.available : Boolean(privateReply?.eligible);
+    const dmAvailable = activeChannels ? activeChannels.dm.available : supportsDmChannel;
     const dmReason = activeChannels ? activeChannels.dm.reason : (privateReply?.reason ?? null);
     const dmInfo = activeChannels?.dm.info ?? null;
+    const dmExpiresAt = activeChannels?.dm.expires_at ?? privateReply?.expires_at ?? null;
+    const [nowMs, setNowMs] = useState(() => Date.now());
+    useEffect(() => {
+        if (!dmExpiresAt) {
+            return;
+        }
+        const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+
+        return () => window.clearInterval(timer);
+    }, [dmExpiresAt]);
+
+    const dmWindowSummary = (() => {
+        if (!dmExpiresAt) {
+            return null;
+        }
+        const expMs = new Date(dmExpiresAt).getTime();
+        if (Number.isNaN(expMs)) {
+            return null;
+        }
+        const diffMs = expMs - nowMs;
+        const wibLabel = new Date(expMs).toLocaleString('id-ID', {
+            timeZone: 'Asia/Jakarta',
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+        });
+
+        if (diffMs <= 0) {
+            return {
+                tone: 'expired' as const,
+                text: `Batas balas DM berakhir pada ${wibLabel} WIB (jendela habis, balasan tetap bisa dicoba).`,
+            };
+        }
+
+        const totalMinutes = Math.max(1, Math.floor(diffMs / 60_000));
+        const days = Math.floor(totalMinutes / (60 * 24));
+        const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+        const minutes = totalMinutes % 60;
+        const countdown =
+            days > 0 ? `${days} hari ${hours} jam lagi` : hours > 0 ? `${hours} jam ${minutes} menit lagi` : `${minutes} menit lagi`;
+
+        return {
+            tone: diffMs < 4 * 60 * 60 * 1000 ? ('soon' as const) : ('normal' as const),
+            text: `DM bisa dibalas sampai ${wibLabel} WIB (${countdown}).`,
+        };
+    })();
     const dmRemainingLabel = activeChannels ? activeChannels.dm.remaining_label : (privateReply?.remaining_label ?? null);
-    const bothAvailable = activeChannels ? activeChannels.both.available : commentAvailable && dmAvailable;
     const defaultReplyChannel: 'comment' | 'dm' | 'both' =
         activeChannels?.default_channel ?? (isDmTarget ? 'dm' : 'comment');
     const isDevMode = activeChannels?.is_development_mode ?? Boolean(privateReply?.is_development_mode);
     const dmEligible = dmAvailable;
+    const dmWarnings = Array.from(
+        new Set([
+            ...(activeChannels?.dm.warnings ?? []),
+            ...((activeChannels?.dm.warnings?.length ?? 0) === 0 && dmReason ? [dmReason] : []),
+            ...(isDevMode ? ['DM hanya sampai ke akun yang punya role di app Meta.'] : []),
+        ]),
+    );
 
     const cleanFacebookReporterName = socialPlatform === 'facebook' ? sanitizeFacebookDisplayName(reporterName) : null;
     const defaultFacebookTag = socialPlatform === 'facebook' && Boolean(cleanFacebookReporterName);
@@ -143,8 +198,8 @@ export function IncomingReportsReplyForm({
         response_attachments: [] as File[],
         idempotency_key: idempotencyKey,
         expected_version: expectedVersion,
-        send_to_social: allowSocialSend && (!isDmTicket || dmEligible),
-        reply_channel: (isDmTicket ? 'dm' : 'comment') as 'comment' | 'dm' | 'both',
+        send_to_social: allowSocialSend,
+        reply_channel: defaultReplyChannel,
         tag_reporter: defaultFacebookTag,
         reply_to_comment_id: replyToTicketId,
         reply_to_id: null as number | null,
@@ -288,6 +343,14 @@ export function IncomingReportsReplyForm({
     );
 
     const isPublicReply = Boolean(allowSocialSend && data.send_to_social && data.reply_channel !== 'dm');
+    const messageCharCount = data.response_message.length;
+    const messageByteCount = new TextEncoder().encode(data.response_message).length;
+    const commentParts = messageCharCount > 2200 ? Math.ceil(messageCharCount / 2192) : 1;
+    const dmParts = messageByteCount > 1000 ? Math.ceil(messageByteCount / 992) : 1;
+    const activeSplitParts = Math.max(
+        allowSocialSend && data.send_to_social && data.reply_channel !== 'dm' ? commentParts : 1,
+        allowSocialSend && data.send_to_social && (data.reply_channel === 'dm' || data.reply_channel === 'both') ? dmParts : 1,
+    );
 
     if (!open) {
         return null;
@@ -340,13 +403,22 @@ export function IncomingReportsReplyForm({
         post(route(`${routePrefix}.incoming-reports.responses.store`, { ticket: ticketId }), {
             forceFormData: true,
             preserveScroll: true,
-            onSuccess: () => {
+            onSuccess: (page) => {
                 // Kunci baru supaya percobaan berikutnya tidak tertabrak replay.
                 setIdempotencyKey(newIdempotencyKey());
                 setSocialConfirming(false);
                 reset();
                 onDismissConflict();
                 onSuccess();
+                const flashWarning = (page?.props as { flash?: { warning?: string } } | undefined)?.flash?.warning;
+                if (flashWarning) {
+                    toast.warning('Balasan tersimpan, DM bermasalah', {
+                        description: flashWarning,
+                        position: 'bottom-right',
+                    });
+
+                    return;
+                }
                 toast.success(isInternalMode ? 'Catatan internal tersimpan' : 'Tanggapan berhasil dikirim', {
                     description: isInternalMode
                         ? 'Jawaban tersimpan di Riwayat Tanggapan dan tidak dikirim ke pelapor.'
@@ -580,7 +652,7 @@ export function IncomingReportsReplyForm({
                         <div className="flex min-w-0 items-start gap-2">
                             <CornerDownRight className="text-primary mt-0.5 size-3.5 shrink-0" />
                             <div className="min-w-0">
-                                <p className="text-foreground flex flex-wrap items-center gap-1.5 font-medium">
+                                <div className="text-foreground flex flex-wrap items-center gap-1.5 font-medium">
                                     <span>Membalas {replyTarget.authorLabel}</span>
                                     <Badge
                                         variant="outline"
@@ -592,7 +664,7 @@ export function IncomingReportsReplyForm({
                                     >
                                         {isDmTarget ? 'DM' : 'Komentar'}
                                     </Badge>
-                                </p>
+                                </div>
                                 <p className="text-muted-foreground line-clamp-1 break-words">{replyTarget.excerpt}</p>
                             </div>
                         </div>
@@ -667,6 +739,28 @@ export function IncomingReportsReplyForm({
                         }
                     }}
                 />
+                {allowSocialSend && socialPlatform === 'instagram' && (
+                    <div className="space-y-1">
+                        <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span>
+                                {data.reply_channel !== 'dm'
+                                    ? `${messageCharCount.toLocaleString('id-ID')} / 2.200 karakter komentar`
+                                    : `${messageByteCount.toLocaleString('id-ID')} / 1.000 byte DM`}
+                                {data.reply_channel === 'both'
+                                    ? ` · ${messageByteCount.toLocaleString('id-ID')} / 1.000 byte DM`
+                                    : ''}
+                            </span>
+                        </div>
+                        {activeSplitParts > 1 && (
+                            <p className="flex items-start gap-1.5 text-[11px] text-amber-700 dark:text-amber-400">
+                                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                                <span>
+                                    Pesan melebihi batas kanal dan akan dipecah otomatis menjadi {activeSplitParts} bagian berurutan.
+                                </span>
+                            </p>
+                        )}
+                    </div>
+                )}
                 {errors.response_message && (
                     <p role="alert" className="text-destructive text-xs">
                         {errors.response_message}
@@ -736,13 +830,7 @@ export function IncomingReportsReplyForm({
                                     if (value !== 'comment' && value !== 'dm' && value !== 'both') {
                                         return;
                                     }
-                                    if (value === 'comment' && !commentAvailable) {
-                                        return;
-                                    }
-                                    if (value === 'dm' && !dmEligible) {
-                                        return;
-                                    }
-                                    if (value === 'both' && !bothAvailable) {
+                                    if ((value === 'comment' || value === 'both') && !commentAvailable) {
                                         return;
                                     }
                                     setData('reply_channel', value);
@@ -758,11 +846,11 @@ export function IncomingReportsReplyForm({
                                         Komentar
                                     </ToggleGroupItem>
                                 )}
-                                <ToggleGroupItem value="dm" disabled={!dmEligible} className="text-xs">
+                                <ToggleGroupItem value="dm" className="text-xs">
                                     DM
                                 </ToggleGroupItem>
                                 {!isDmTicket && (
-                                    <ToggleGroupItem value="both" disabled={!bothAvailable} className="text-xs">
+                                    <ToggleGroupItem value="both" disabled={!commentAvailable} className="text-xs">
                                         Komentar + DM
                                     </ToggleGroupItem>
                                 )}
@@ -772,22 +860,41 @@ export function IncomingReportsReplyForm({
                                 <p className="text-amber-700 dark:text-amber-400 text-[11px]">{commentReason}</p>
                             ) : null}
 
-                            {dmEligible && dmInfo ? (
+                            {dmInfo ? (
                                 <p className="text-muted-foreground flex items-start gap-1.5 text-[11px]">
                                     <Info className="mt-0.5 size-3.5 shrink-0" />
                                     <span>{dmInfo}</span>
                                 </p>
                             ) : null}
 
-                            {!dmEligible && dmReason ? (
-                                <p className="text-amber-700 dark:text-amber-400 text-[11px]">{dmReason}</p>
+                            {dmWindowSummary ? (
+                                <p
+                                    className={cn(
+                                        'flex items-start gap-1.5 text-[11px]',
+                                        dmWindowSummary.tone === 'expired'
+                                            ? 'text-red-700 dark:text-red-400'
+                                            : dmWindowSummary.tone === 'soon'
+                                              ? 'text-amber-700 dark:text-amber-400'
+                                              : 'text-muted-foreground',
+                                    )}
+                                >
+                                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                                    <span>{dmWindowSummary.text}</span>
+                                </p>
                             ) : null}
 
-                            {isDevMode ? (
-                                <p className="text-muted-foreground flex items-start gap-1.5 text-[11px]">
-                                    <Info className="mt-0.5 size-3.5 shrink-0" />
-                                    <span>Mode pengembangan: DM hanya sampai ke akun ber-peran di app.</span>
-                                </p>
+                            {dmWarnings.length > 0 ? (
+                                <div className="space-y-1">
+                                    {dmWarnings.map((warning) => (
+                                        <p
+                                            key={warning}
+                                            className="flex items-start gap-1.5 text-[11px] text-amber-700 dark:text-amber-400"
+                                        >
+                                            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                                            <span>{warning}</span>
+                                        </p>
+                                    ))}
+                                </div>
                             ) : null}
 
                             {errors.reply_channel ? <p className="text-destructive text-xs">{errors.reply_channel}</p> : null}
@@ -857,6 +964,22 @@ export function IncomingReportsReplyForm({
                             ? buildFacebookTagPreview(data.response_message, reporterName, true)
                             : data.response_message}
                     </blockquote>
+                    {activeSplitParts > 1 && (
+                        <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-amber-800 dark:text-amber-300">
+                            <AlertTriangle className="size-3.5 shrink-0" />
+                            <span>Pesan akan dikirim sebanyak {activeSplitParts} bagian.</span>
+                        </p>
+                    )}
+                    {supportsDmChannel && (data.reply_channel === 'dm' || data.reply_channel === 'both') && dmWarnings.length > 0 && (
+                        <ul className="mt-2 space-y-1 text-xs text-amber-800 dark:text-amber-300">
+                            {dmWarnings.map((warning) => (
+                                <li key={warning} className="flex items-start gap-1.5">
+                                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                                    <span>{warning}</span>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
                 </div>
             )}
 

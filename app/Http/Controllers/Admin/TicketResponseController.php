@@ -14,6 +14,7 @@ use App\Http\Requests\StoreTicketResponseRequest;
 use App\Jobs\SendSocialPrivateReplyJob;
 use App\Jobs\SendSocialReplyJob;
 use App\Jobs\SendTicketResponseNotification;
+use App\Models\SocialReplyDelivery;
 use App\Models\Ticket;
 use App\Models\TicketResponse;
 use App\Models\User;
@@ -22,7 +23,6 @@ use App\Services\AuditLogger;
 use App\Services\ReplyDeliveryPolicy;
 use App\Services\Social\DeliveryStatus;
 use App\Services\Social\InstagramDuplicateReplyGuard;
-use App\Services\Social\PrivateReplyEligibility;
 use App\Services\Social\ReplyTextGuard;
 use App\Support\SystemUiTextDetector;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -218,10 +218,22 @@ class TicketResponseController extends Controller
             );
         }
 
+        $dmWarning = null;
+        if (! $result->replayed) {
+            $delivery = SocialReplyDelivery::query()
+                ->where('ticket_response_id', $response->id)
+                ->first();
+            if ($delivery !== null && $delivery->dm_status === SocialReplyStatus::Failed) {
+                $platformLabel = $delivery->platform === 'facebook' ? 'Facebook' : 'Instagram';
+                $dmWarning = "Balasan tersimpan, tapi pengiriman DM ke {$platformLabel} ditolak: "
+                    .($delivery->dm_error_message ?: 'Terjadi kesalahan saat mengirim DM.');
+            }
+        }
+
         if ($request->expectsJson()) {
             return response()->json([
                 'success' => true,
-                'message' => $result->replayed ? 'Respon sudah terkirim sebelumnya.' : 'Respon berhasil dikirim!',
+                'message' => $dmWarning ?? ($result->replayed ? 'Respon sudah terkirim sebelumnya.' : 'Respon berhasil dikirim!'),
                 'data' => [
                     'ticket_id' => $ticket->id,
                     'ticket_number' => $ticket->fresh()?->ticket_number,
@@ -229,15 +241,21 @@ class TicketResponseController extends Controller
                     'version' => $ticket->fresh()?->version,
                     'response_id' => $response->id,
                     'replayed' => $result->replayed,
+                    'dm_warning' => $dmWarning,
                 ],
             ], Response::HTTP_CREATED);
         }
 
-        return back()->with('flash', [
+        $flash = [
             'success' => $result->replayed
                 ? 'Respon ini sudah pernah terkirim sebelumnya.'
                 : 'Respon berhasil dikirim!',
-        ]);
+        ];
+        if ($dmWarning !== null) {
+            $flash['warning'] = $dmWarning;
+        }
+
+        return back()->with('flash', $flash);
     }
 
     private function deliveryStatusLabel(?string $status): string
@@ -358,12 +376,6 @@ class TicketResponseController extends Controller
                 ]);
             }
 
-            $bubble = $delivery->replyToTicket ?? $ticket;
-            $eligibility = app(PrivateReplyEligibility::class)->forTicket($ticket, $bubble);
-            if (! $eligibility['eligible']) {
-                return back()->withErrors(['social_delivery' => $eligibility['reason'] ?? 'DM tidak dapat dikirim ulang.']);
-            }
-
             $delivery->update([
                 'dm_status' => SocialReplyStatus::Pending,
                 'dm_error_code' => null,
@@ -391,12 +403,16 @@ class TicketResponseController extends Controller
         }
 
         $currentStatus = $commentStatus;
+        $isCommentFallbackFromDm = $requestedChannel === 'comment'
+            && $currentStatus === 'skipped'
+            && ($delivery->reply_channel === 'dm')
+            && ($ticket->channel_type !== 'dm' || filled($ticket->ig_comment_id));
 
-        if (in_array($currentStatus, ['sent', 'skipped'], true) || $delivery->effectiveReplyId() !== null) {
+        if (($currentStatus === 'sent' || $delivery->effectiveReplyId() !== null) || ($currentStatus === 'skipped' && ! $isCommentFallbackFromDm)) {
             return back()->withErrors(['social_delivery' => 'Balasan media sosial ini sudah terkirim.']);
         }
 
-        if (! in_array($currentStatus, ['failed', 'stuck'], true)) {
+        if (! $isCommentFallbackFromDm && ! in_array($currentStatus, ['failed', 'stuck'], true)) {
             return back()->withErrors(['social_delivery' => 'Balasan media sosial ini masih diproses. Tunggu sebentar sebelum mengirim ulang.']);
         }
 
@@ -420,6 +436,79 @@ class TicketResponseController extends Controller
 
         if ($guardError !== null) {
             return back()->withErrors(['social_delivery' => $guardError]);
+        }
+
+        if ($isCommentFallbackFromDm) {
+            $existingFallback = TicketResponse::query()
+                ->where('source_response_id', $response->id)
+                ->first();
+
+            if ($existingFallback !== null) {
+                return back()->with('flash', [
+                    'success' => 'Balasan sudah pernah dikirim ulang lewat komentar.',
+                ]);
+            }
+
+            $hasStaffResponse = $ticket->responses()
+                ->where('is_internal', false)
+                ->where('is_system', false)
+                ->whereNotNull('user_id')
+                ->exists();
+
+            $newResponse = TicketResponse::create([
+                'ticket_id' => $ticket->id,
+                'user_id' => $user->id,
+                'source_response_id' => $response->id,
+                'type' => $hasStaffResponse ? 'respon_substantif' : $response->type,
+                'is_internal' => false,
+                'is_system' => false,
+                'message' => (string) $response->message,
+                'reply_to_id' => $response->reply_to_id,
+                'reply_to_ticket_id' => $response->reply_to_ticket_id,
+                'target_username' => $response->target_username,
+                'sent_at' => now(),
+            ]);
+
+            $targetExternalId = $delivery->target_external_id;
+            if ($targetExternalId === '' || $targetExternalId === (string) $ticket->sender_igsid) {
+                $targetExternalId = (string) ($ticket->instagramTargetCommentId() ?? $ticket->external_id);
+            }
+
+            $newDelivery = SocialReplyDelivery::create([
+                'ticket_response_id' => $newResponse->id,
+                'platform' => $delivery->platform,
+                'reply_channel' => 'comment',
+                'status' => SocialReplyStatus::Pending,
+                'dm_status' => null,
+                'idempotency_key' => 'social:'.$newResponse->id.':'.$delivery->platform,
+                'reply_to_ticket_id' => $delivery->reply_to_ticket_id,
+                'tag_username' => $delivery->tag_username,
+                'extra_tags' => $delivery->extra_tags,
+                'tag_requested' => $delivery->tag_requested,
+                'target_external_id' => $targetExternalId,
+                'attempts' => 0,
+                'dm_attempts' => 0,
+                'queued_at' => now(),
+            ]);
+
+            AuditLogger::log(
+                eventType: 'social_reply.retried_as_comment',
+                category: 'ticket',
+                actor: $user,
+                ticket: $ticket,
+                meta: [
+                    'platform' => $delivery->platform,
+                    'source_response_id' => $response->id,
+                    'response_id' => $newResponse->id,
+                    'delivery_id' => $newDelivery->id,
+                ],
+            );
+
+            SendSocialReplyJob::dispatch($newDelivery->id)->afterCommit();
+
+            return back()->with('flash', [
+                'success' => 'Balasan dikirim ulang lewat komentar publik.',
+            ]);
         }
 
         $delivery->update([

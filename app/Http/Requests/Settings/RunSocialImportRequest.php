@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Settings;
 
+use App\Models\CommentImportRun;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
@@ -23,7 +24,7 @@ class RunSocialImportRequest extends FormRequest
         $maxLimit = max(100, (int) config('services.social_import.backfill.max_comments_limit', 20000));
 
         return [
-            'platform' => ['required', 'string', Rule::in(['youtube', 'facebook', 'instagram', 'instagram_dm', 'all'])],
+            'platform' => ['required', 'string', Rule::in(array_merge(CommentImportRun::PLATFORMS, ['all']))],
             'preset' => ['nullable', 'string', Rule::in(self::PRESETS)],
             'since' => ['required_if:preset,custom', 'nullable', 'date'],
             'until' => ['required_if:preset,custom', 'nullable', 'date'],

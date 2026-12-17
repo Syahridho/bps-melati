@@ -47,6 +47,7 @@ export const PLATFORMS: {
 }[] = [
     { key: 'youtube', label: 'YouTube', icon: YoutubeLogo },
     { key: 'facebook', label: 'Facebook', icon: FacebookLogo },
+    { key: 'facebook_dm', label: 'Facebook DM', icon: FacebookLogo },
     { key: 'instagram', label: 'Instagram', icon: InstagramLogo },
     { key: 'instagram_dm', label: 'Instagram DM', icon: InstagramLogo },
 ];

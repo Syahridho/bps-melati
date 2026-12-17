@@ -44,19 +44,19 @@ export default function ApiSettingsView() {
                     </Alert>
 
                     <div className="space-y-4">
-                        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-                            <TabsList className="w-full justify-start">
-                                <TabsTrigger value="quick-start" className="flex-1">
-                                    <Play className="mr-2 h-4 w-4" /> Panduan Cepat
+                        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full min-w-0">
+                            <TabsList className="flex h-auto w-full justify-start overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                                <TabsTrigger value="quick-start" className="shrink-0 sm:flex-1">
+                                    <Play className="mr-2 h-4 w-4 shrink-0" /> Panduan Cepat
                                 </TabsTrigger>
-                                <TabsTrigger value="endpoints" className="flex-1">
-                                    <LinkIcon className="mr-2 h-4 w-4" /> Referensi Endpoint
+                                <TabsTrigger value="endpoints" className="shrink-0 sm:flex-1">
+                                    <LinkIcon className="mr-2 h-4 w-4 shrink-0" /> Referensi Endpoint
                                 </TabsTrigger>
-                                <TabsTrigger value="mobile-auth" className="flex-1">
-                                    <Headphones className="mr-2 h-4 w-4" /> Autentikasi Mobile
+                                <TabsTrigger value="mobile-auth" className="shrink-0 sm:flex-1">
+                                    <Headphones className="mr-2 h-4 w-4 shrink-0" /> Autentikasi Mobile
                                 </TabsTrigger>
-                                <TabsTrigger value="errors" className="flex-1">
-                                    <Lock className="mr-2 h-4 w-4" /> Kode Error &amp; Batas
+                                <TabsTrigger value="errors" className="shrink-0 sm:flex-1">
+                                    <Lock className="mr-2 h-4 w-4 shrink-0" /> Kode Error &amp; Batas
                                 </TabsTrigger>
                             </TabsList>
 

@@ -55,6 +55,14 @@ return [
         'ig_username' => env('META_IG_USERNAME'),
         'graph_version' => env('META_GRAPH_VERSION', 'v19.0'),
         'app_mode' => env('META_APP_MODE', 'development'),
+        'use_human_agent_tag' => filter_var(env('INSTAGRAM_USE_HUMAN_AGENT_TAG', true), FILTER_VALIDATE_BOOLEAN),
+        'new_ticket_after_hours' => max(1, (int) env('INSTAGRAM_NEW_TICKET_AFTER_HOURS', 24)),
+        'new_ticket_after_substantive_reply' => filter_var(env('INSTAGRAM_NEW_TICKET_AFTER_SUBSTANTIVE_REPLY', true), FILTER_VALIDATE_BOOLEAN),
+        'facebook_new_ticket_after_hours' => max(1, (int) env('FACEBOOK_NEW_TICKET_AFTER_HOURS', env('INSTAGRAM_NEW_TICKET_AFTER_HOURS', 24))),
+        'facebook_new_ticket_after_substantive_reply' => filter_var(
+            env('FACEBOOK_NEW_TICKET_AFTER_SUBSTANTIVE_REPLY', env('INSTAGRAM_NEW_TICKET_AFTER_SUBSTANTIVE_REPLY', true)),
+            FILTER_VALIDATE_BOOLEAN
+        ),
     ],
 
     'social_import' => [

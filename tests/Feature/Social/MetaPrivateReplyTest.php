@@ -198,13 +198,13 @@ it('maps Graph API DM errors (190, 200, 10, 551, 2018278) to friendly Indonesian
         ->and(mb_strtolower((string) $delivery->dm_error_message))->toContain(mb_strtolower($expectedFragment));
 })->with([
     'code 190 invalid token' => [190, null, 'kedaluwarsa'],
-    'code 200 permission/dev' => [200, null, 'belum disetujui'],
-    'code 10 permission/dev' => [10, null, 'belum disetujui'],
+    'code 200 permission/dev' => [200, null, 'izin mengirim DM'],
+    'code 10 permission/dev' => [10, null, 'izin mengirim DM'],
     'code 551 unavailable' => [551, null, 'tidak tersedia'],
-    'code 2018278 expired window' => [10, 2018278, 'jendela waktu'],
+    'code 2018278 expired window' => [10, 2018278, 'di luar jendela pengiriman'],
 ]);
 
-it('rejects DM reply when comment is older than 7 days on backend', function () {
+it('allows DM reply with warning when comment is older than 7 days and saves failed status if Meta rejects', function () {
     configureMetaDmEnv();
     $admin = User::factory()->admin()->create();
     $ticket = seedDmTicket('facebook', [
@@ -218,6 +218,18 @@ it('rejects DM reply when comment is older than 7 days on backend', function () 
                 'scopes' => ['pages_messaging', 'pages_manage_engagement', 'pages_read_engagement'],
             ],
         ], 200),
+        'https://graph.facebook.com/v19.0/1508992122294273?*' => Http::response([
+            'id' => '1508992122294273',
+            'access_token' => 'SECRET_PAGE_TOKEN_XYZ',
+        ], 200),
+        'https://graph.facebook.com/v19.0/1508992122294273/messages' => Http::response([
+            'error' => [
+                'message' => 'Outside allowed window',
+                'type' => 'OAuthException',
+                'code' => 10,
+                'error_subcode' => 2018278,
+            ],
+        ], 400),
     ]);
 
     $response = $this->actingAs($admin)->post(
@@ -232,11 +244,18 @@ it('rejects DM reply when comment is older than 7 days on backend', function () 
         ]
     );
 
-    $response->assertSessionHasErrors('reply_channel');
-    expect(TicketResponse::where('ticket_id', $ticket->id)->count())->toBe(0);
+    $response->assertSessionHasNoErrors();
+    $response->assertSessionHas('flash.warning');
+    $saved = TicketResponse::where('ticket_id', $ticket->id)->first();
+    expect($saved)->not->toBeNull();
+
+    $delivery = SocialReplyDelivery::where('ticket_response_id', $saved->id)->first();
+    expect($delivery)->not->toBeNull()
+        ->and($delivery->dm_status)->toBe(SocialReplyStatus::Failed)
+        ->and($delivery->dm_error_message)->toContain('di luar jendela pengiriman');
 });
 
-it('prevents duplicate private replies for the same comment both on submit and in job', function () {
+it('allows second DM on the same comment without blocking and records Meta failure if rejected', function () {
     configureMetaDmEnv();
     $admin = User::factory()->admin()->create();
     $ticket = seedDmTicket('instagram');
@@ -254,9 +273,17 @@ it('prevents duplicate private replies for the same comment both on submit and i
                 'scopes' => ['instagram_manage_messages', 'instagram_basic'],
             ],
         ], 200),
-        'https://graph.facebook.com/v19.0/17841400008460056/messages' => Http::response([
-            'message_id' => 'm_should_not_be_called',
+        'https://graph.facebook.com/v19.0/1508992122294273?*' => Http::response([
+            'id' => '1508992122294273',
+            'access_token' => 'SECRET_PAGE_TOKEN_XYZ',
         ], 200),
+        'https://graph.facebook.com/v19.0/17841400008460056/messages' => Http::response([
+            'error' => [
+                'message' => 'Private reply already sent',
+                'type' => 'OAuthException',
+                'code' => 100,
+            ],
+        ], 400),
     ]);
 
     $response = $this->actingAs($admin)->post(
@@ -271,17 +298,44 @@ it('prevents duplicate private replies for the same comment both on submit and i
         ]
     );
 
-    $response->assertSessionHasErrors('reply_channel');
+    $response->assertSessionHasNoErrors();
+    $response->assertSessionHas('flash.warning');
 
-    // Guard idempotency di job level juga menolak kirim ganda bila ada record kedua.
-    $secondDelivery = seedDmDelivery($ticket, $admin, 'Job duplikat tidak boleh mengirim ke Meta.', 'dm', 'respon_substantif');
-    (new SendSocialPrivateReplyJob($secondDelivery->id))->handle(app(MetaPrivateReplyService::class));
+    $responses = TicketResponse::where('ticket_id', $ticket->id)->orderBy('id')->get();
+    expect($responses)->toHaveCount(2);
 
-    $secondDelivery->refresh();
-    expect($secondDelivery->dm_status)->toBe(SocialReplyStatus::Failed)
-        ->and($secondDelivery->dm_message_id)->toBeNull();
+    $secondDelivery = SocialReplyDelivery::where('ticket_response_id', $responses->last()->id)->first();
+    expect($secondDelivery)->not->toBeNull()
+        ->and($secondDelivery->dm_status)->toBe(SocialReplyStatus::Failed)
+        ->and($secondDelivery->dm_error_code)->toBe('100');
 
-    Http::assertNotSent(fn ($request) => str_contains($request->url(), '/messages'));
+    Http::assertSent(fn ($request) => str_contains($request->url(), '/17841400008460056/messages'));
+});
+
+it('allows repeated public comment replies without blocking', function () {
+    configureMetaDmEnv();
+    Queue::fake();
+    $admin = User::factory()->admin()->create();
+    $ticket = seedDmTicket('instagram');
+
+    for ($i = 1; $i <= 2; $i++) {
+        $ticket->refresh();
+        $res = $this->actingAs($admin)->post(
+            route('dashboard.admin.incoming-reports.responses.store', ['ticket' => $ticket->id]),
+            [
+                'response_type' => $i === 1 ? 'respon_awal' : 'respon_substantif',
+                'response_message' => "Balasan komentar publik ke-{$i} untuk pelapor.",
+                'idempotency_key' => Str::uuid()->toString(),
+                'expected_version' => $ticket->version,
+                'send_to_social' => true,
+                'reply_channel' => 'comment',
+                'confirm_duplicate' => true,
+            ]
+        );
+        $res->assertSessionHasNoErrors();
+    }
+
+    expect(TicketResponse::where('ticket_id', $ticket->id)->count())->toBe(2);
 });
 
 it('supports both channel (Komentar + DM) with independent status tracking and mixed outcomes', function () {

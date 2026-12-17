@@ -52,6 +52,16 @@ foreach (['youtube', 'facebook', 'instagram'] as $platform) {
         });
 }
 
+// Sinkronisasi cadangan DM Facebook Messenger (menangkap DM yang terlewat saat webhook offline).
+Schedule::command('facebook:sync-dms')
+    ->everyFiveMinutes()
+    ->timezone('Asia/Jakarta')
+    ->onOneServer()
+    ->withoutOverlapping(5)
+    ->onFailure(function (string $message): void {
+        Log::error('Jadwal facebook:sync-dms gagal dijalankan.', ['message' => $message]);
+    });
+
 // Sinkronisasi cadangan DM Instagram (menangkap DM yang terlewat saat webhook offline).
 Schedule::command('instagram:sync-dms')
     ->everyFiveMinutes()

@@ -15,6 +15,7 @@ use App\Services\Social\QueueHealthService;
 use App\Services\Social\Reply\ReplyResult;
 use App\Services\Social\Reply\SocialCommentReplierResolver;
 use App\Services\Social\ReplyTextGuard;
+use App\Services\Social\SocialMessageSplitter;
 use App\Support\SafeBroadcast;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -204,10 +205,20 @@ class SendSocialReplyJob implements ShouldBeUnique, ShouldQueue
                     'tag_username' => $resolvedTag,
                 ]);
 
-                $result = $resolver->resolve($delivery->platform)->reply(
-                    (string) ($target['target_id'] ?? $delivery->target_external_id),
-                    $composed,
-                );
+                $targetCommentId = (string) ($target['target_id'] ?? $delivery->target_external_id);
+                $maxCommentChars = (int) config('social_reply.instagram.max_length', 2200);
+                $chunks = $delivery->platform === 'instagram'
+                    ? SocialMessageSplitter::splitByChars($composed, $maxCommentChars)
+                    : [$composed];
+
+                $replier = $resolver->resolve($delivery->platform);
+                $result = null;
+                foreach ($chunks as $chunk) {
+                    $result = $replier->reply($targetCommentId, $chunk);
+                    if (! $result->success) {
+                        break;
+                    }
+                }
             }
 
             if ($result->success) {

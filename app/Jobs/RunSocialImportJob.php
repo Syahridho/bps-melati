@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\CommentImportRun;
 use App\Models\User;
+use App\Services\Social\FacebookDmSyncService;
 use App\Services\Social\InstagramDmSyncService;
 use App\Services\Social\SocialCommentImporter;
 use App\Support\WibDate;
@@ -27,15 +28,22 @@ class RunSocialImportJob implements ShouldQueue
         public ?string $sinceIso = null,
     ) {}
 
-    public function handle(SocialCommentImporter $importer, InstagramDmSyncService $dmSyncService): void
-    {
+    public function handle(
+        SocialCommentImporter $importer,
+        InstagramDmSyncService $dmSyncService,
+        FacebookDmSyncService $fbDmSyncService,
+    ): void {
         $user = $this->userId !== null ? User::find($this->userId) : null;
 
         try {
-            if ($this->platform === 'instagram_dm') {
+            if ($this->platform === 'instagram_dm' || $this->platform === 'facebook_dm') {
                 $existingRun = $this->runId !== null ? CommentImportRun::find($this->runId) : null;
                 $since = $this->sinceIso !== null && $this->sinceIso !== '' ? WibDate::parse($this->sinceIso) : null;
-                $dmSyncService->sync($since, false, $user, $existingRun);
+                if ($this->platform === 'facebook_dm') {
+                    $fbDmSyncService->sync($since, false, $user, $existingRun);
+                } else {
+                    $dmSyncService->sync($since, false, $user, $existingRun);
+                }
 
                 return;
             }

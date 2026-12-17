@@ -689,9 +689,31 @@ Variabel `.env` terkait: `SOCIAL_REPLY_ENABLED`, `SOCIAL_REPLY_TRIES`,
 `SOCIAL_REPLY_TIMEOUT`, `SOCIAL_REPLY_CONNECT_TIMEOUT`, `SOCIAL_REPLY_JOB_TIMEOUT`,
 `SOCIAL_REPLY_BACKOFF_1..3`, `SOCIAL_REPLY_STUCK_AFTER_MINUTES`,
 `SOCIAL_REPLY_NOTIFY_STUCK`, `META_APP_ID`, `META_APP_SECRET`, `META_PAGE_ID`,
-`META_PAGE_TOKEN`, `META_IG_USER_ID`, `META_IG_USERNAME`, dan
-`META_GRAPH_VERSION`. `META_APP_ID`/`META_APP_SECRET` dipakai untuk
-`debug_token`; bila kosong, pemeriksaan memakai token itu sendiri.
+`META_PAGE_TOKEN`, `META_IG_USER_ID`, `META_IG_USERNAME`,
+`META_GRAPH_VERSION`, dan `INSTAGRAM_USE_HUMAN_AGENT_TAG` (default `true`).
+`META_APP_ID`/`META_APP_SECRET` dipakai untuk `debug_token`; bila kosong,
+pemeriksaan memakai token itu sendiri.
+
+Catatan **Human Agent tag (DM Instagram > 24 jam)**: jika
+`INSTAGRAM_USE_HUMAN_AGENT_TAG=true`, balasan DM yang dikirim di luar jendela
+24 jam otomatis memakai `messaging_type=MESSAGE_TAG` dan `tag=HUMAN_AGENT`
+(maksimal 7 hari). Agar Meta menerima tag ini untuk pengguna umum (non-tester),
+permission **Human Agent** harus disetujui melalui **App Review** dan aplikasi
+Meta harus berstatus **Live**.
+
+Catatan **Facebook DM (Messenger)**: impor memakai kredensial Meta yang sama
+(`META_PAGE_ID`, `META_PAGE_TOKEN`, `META_APP_SECRET`, `META_WEBHOOK_VERIFY_TOKEN`,
+`META_GRAPH_VERSION`). Syarat di sisi Meta:
+- Permission `pages_messaging` dan `pages_read_engagement` (butuh **Advanced Access**
+  lewat App Review untuk pengguna umum).
+- Di mode **Development**, hanya akun yang memiliki role (Admin/Developer/Tester) di
+  app Meta yang pesannya terbaca dan dapat dibalas.
+- Subscribe event webhook `messages` pada Page (endpoint `/webhooks/facebook` atau
+  `/webhooks/instagram` yang memverifikasi `X-Hub-Signature-256`).
+- Jendela balas standar adalah 24 jam sejak DM masuk terakhir (atau 7 hari bila
+  Human Agent tag disetujui & aktif). Variabel opsional:
+  `FACEBOOK_NEW_TICKET_AFTER_HOURS` (default 24) dan
+  `FACEBOOK_NEW_TICKET_AFTER_SUBSTANTIVE_REPLY` (default `true`).
 
 Setelah migrasi, lengkapi metadata komentar lama satu kali:
 

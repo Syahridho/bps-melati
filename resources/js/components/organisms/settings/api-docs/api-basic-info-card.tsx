@@ -33,9 +33,9 @@ export function ApiBasicInfoCard({ baseUrl, apiKeyHeaderName }: ApiBasicInfoCard
             <CardContent className="space-y-4">
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                     <InfoTile label="Base URL">
-                        <div className="flex items-center gap-2">
-                            <span className="font-mono text-sm break-all">{baseUrl}</span>
-                            <Button variant="outline" size="icon" className="h-8 w-8">
+                        <div className="flex min-w-0 items-center justify-between gap-2">
+                            <span className="min-w-0 flex-1 font-mono text-sm break-all">{baseUrl}</span>
+                            <Button variant="outline" size="icon" className="h-8 w-8 shrink-0">
                                 <Copy className="h-4 w-4" />
                             </Button>
                         </div>

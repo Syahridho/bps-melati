@@ -320,7 +320,7 @@ class ReplyToTicket
                 : null;
             $tagUsername = $username !== null && ! $resolver->isOwnAccount($username) ? $username : null;
 
-            $isDmTicket = $socialPlatform === 'instagram' && $ticket->channel_type === 'dm';
+            $isDmTicket = in_array($socialPlatform, ['instagram', 'facebook'], true) && $ticket->channel_type === 'dm';
             $sendComment = $isDmTicket ? false : in_array($replyChannel, ['comment', 'both'], true);
             $sendDm = in_array($replyChannel, ['dm', 'both'], true) && in_array($socialPlatform, ['facebook', 'instagram'], true);
             $effectiveChannel = $sendDm ? ($sendComment ? 'both' : 'dm') : 'comment';
@@ -340,7 +340,9 @@ class ReplyToTicket
                     'extra_tags' => ($extraTags !== [] && ! $isDmTicket) ? $extraTags : null,
                     'tag_requested' => $socialPlatform === 'facebook' && $sendComment ? $tagReporter : false,
                     'target_external_id' => (string) ($isDmTicket
-                        ? ($ticket->sender_igsid ?: $ticket->external_id)
+                        ? ($socialPlatform === 'facebook'
+                            ? ($ticket->psid ?: $ticket->external_id)
+                            : ($ticket->sender_igsid ?: $ticket->external_id))
                         : ($socialPlatform === 'instagram'
                             ? ($bubble->instagramTargetCommentId() ?? $ticket->external_id)
                             : $ticket->external_id)),

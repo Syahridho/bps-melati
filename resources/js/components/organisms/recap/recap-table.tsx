@@ -44,7 +44,7 @@ export function RekapTable({ rows, totals, periodLabel }: RekapTableProps) {
                         </TableHead>
                     </TableRow>
                     <TableRow className="hover:bg-transparent">
-                        <TableHead rowSpan={2} className="text-foreground border-r py-2 text-center align-middle text-sm font-medium">
+                        <TableHead rowSpan={2} className="bg-card text-foreground sticky left-0 z-10 border-r py-2 text-center align-middle text-sm font-medium">
                             Sumber Kanal
                         </TableHead>
                         <TableHead colSpan={2} className="text-foreground border-r py-1.5 text-center text-sm font-medium whitespace-nowrap">
@@ -88,7 +88,7 @@ export function RekapTable({ rows, totals, periodLabel }: RekapTableProps) {
 
                 <TableFooter>
                     <TableRow className="bg-muted/50 hover:bg-muted/50">
-                        <TableCell className="text-foreground h-9 border-r py-1.5 pr-4 pl-4 text-sm font-medium uppercase">Total</TableCell>
+                        <TableCell className="bg-muted text-foreground sticky left-0 z-10 h-9 border-r py-1.5 pr-4 pl-4 text-sm font-medium uppercase">Total</TableCell>
                         {REKAP_COLUMNS.map((column) => (
                             <ValueCell key={column.key} isTotal={column.key === 'jumlah'} className="font-medium">
                                 {formatNumber(totals[column.key])}
@@ -118,8 +118,8 @@ function RekapTableRow({ row }: { row: RekapRow }) {
             <TableRow className={cn(hasChildren ? 'bg-muted/50 hover:bg-muted/50 font-medium' : 'hover:bg-muted/40')}>
                 <TableCell
                     className={cn(
-                        'min-h-9 border-r py-1.5 pr-4 pl-4 text-left text-sm break-words whitespace-normal',
-                        hasChildren ? 'bg-muted/50 font-medium' : 'bg-card font-normal',
+                        'sticky left-0 z-10 min-h-9 border-r py-1.5 pr-4 pl-4 text-left text-sm break-words whitespace-normal',
+                        hasChildren ? 'bg-muted font-medium' : 'bg-card font-normal',
                     )}
                 >
                     {row.channel}
@@ -138,7 +138,7 @@ function RekapTableRow({ row }: { row: RekapRow }) {
 
             {children.map((child) => (
                 <TableRow key={`${row.channel}-${child.channel}`} className="hover:bg-muted/40">
-                    <TableCell className="text-muted-foreground bg-card min-h-9 border-r py-1.5 pr-4 pl-8 text-left text-sm font-normal break-words whitespace-normal">
+                    <TableCell className="text-muted-foreground bg-card sticky left-0 z-10 min-h-9 border-r py-1.5 pr-4 pl-8 text-left text-sm font-normal break-words whitespace-normal">
                         {cleanChannelLabel(child.channel)}
                     </TableCell>
                     {REKAP_COLUMNS.map((column) => (

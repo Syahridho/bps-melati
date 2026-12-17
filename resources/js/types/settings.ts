@@ -138,7 +138,7 @@ export interface NotificationSettingsPageProps extends SharedData {
 export type SetSettingField = <K extends keyof SettingValues>(field: K, value: SettingValues[K]) => void;
 
 // Impor Komentar Media Sosial
-export type SocialPlatform = 'youtube' | 'facebook' | 'instagram' | 'instagram_dm';
+export type SocialPlatform = 'youtube' | 'facebook' | 'instagram' | 'instagram_dm' | 'facebook_dm';
 export type SocialImportState = 'idle' | 'queued' | 'running' | 'success' | 'completed' | 'failed' | 'cancelled';
 export type SocialImportPreset = 'latest' | '7d' | '30d' | '90d' | '6m' | '1y' | 'custom';
 

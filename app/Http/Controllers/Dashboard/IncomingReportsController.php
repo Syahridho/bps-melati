@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\AssignmentModeService;
 use App\Services\ReplyDeliveryPolicy;
 use App\Services\Social\DeliveryStatus;
+use App\Services\Social\InstagramDmSyncService;
 use App\Services\Social\InstagramThreadService;
 use App\Services\Social\InstagramThreadSyncService;
 use App\Services\Social\PrivateReplyEligibility;
@@ -369,8 +370,12 @@ class IncomingReportsController extends Controller
     /**
      * Sinkronkan ulang seluruh thread komentar Instagram untuk satu tiket.
      */
-    public function syncThread(Request $request, Ticket $ticket, InstagramThreadSyncService $syncService): RedirectResponse
-    {
+    public function syncThread(
+        Request $request,
+        Ticket $ticket,
+        InstagramThreadSyncService $syncService,
+        InstagramDmSyncService $dmSyncService,
+    ): RedirectResponse {
         $user = $request->user();
         abort_unless(
             $user !== null && Ticket::query()->visibleTo($user)->whereKey($ticket->id)->exists(),
@@ -391,7 +396,21 @@ class IncomingReportsController extends Controller
             ]);
         }
 
-        if (! $result['ok']) {
+        $dmCreated = 0;
+        $dmAppended = 0;
+        $dmOk = false;
+        try {
+            $dmResult = $dmSyncService->sync(since: null, dryRun: false, actor: $user);
+            if ($dmResult['ok']) {
+                $dmOk = true;
+                $dmCreated = (int) ($dmResult['created'] ?? 0);
+                $dmAppended = (int) ($dmResult['appended'] ?? 0);
+            }
+        } catch (\Throwable) {
+            // Jangan gagalkan sinkronisasi komentar jika sinkronisasi DM tidak tersedia.
+        }
+
+        if (! $result['ok'] && ! $dmOk) {
             return back()->with('flash', [
                 'error' => 'Gagal menyinkronkan thread Instagram. Periksa koneksi atau token Instagram.',
             ]);
@@ -399,11 +418,23 @@ class IncomingReportsController extends Controller
 
         $added = $result['own_synced'] + $result['other_synced'];
         $deleted = $result['deleted'];
-        $message = $added > 0
-            ? "Thread Instagram berhasil disinkronkan ({$added} komentar baru)."
-            : ($deleted > 0
-                ? "Thread Instagram berhasil disinkronkan ({$deleted} komentar ditandai dihapus)."
-                : 'Thread Instagram sudah mutakhir.');
+        $parts = [];
+        if ($added > 0) {
+            $parts[] = "{$added} komentar baru";
+        }
+        if ($deleted > 0) {
+            $parts[] = "{$deleted} komentar ditandai dihapus";
+        }
+        if ($dmCreated > 0) {
+            $parts[] = "{$dmCreated} tiket DM baru";
+        }
+        if ($dmAppended > 0) {
+            $parts[] = "{$dmAppended} pesan DM baru";
+        }
+
+        $message = $parts !== []
+            ? 'Thread Instagram berhasil disinkronkan ('.implode(', ', $parts).').'
+            : 'Thread Instagram sudah mutakhir.';
 
         return back()->with('flash', [
             'success' => $message,

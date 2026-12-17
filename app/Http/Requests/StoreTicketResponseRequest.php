@@ -11,7 +11,6 @@ use App\Rules\SafeSocialReplyText;
 use App\Services\ReplyDeliveryPolicy;
 use App\Services\Social\ComposeReplyText;
 use App\Services\Social\InstagramReplyTargetResolver;
-use App\Services\Social\PrivateReplyEligibility;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -175,26 +174,6 @@ class StoreTicketResponseRequest extends FormRequest
                     $targetResponse = is_numeric($replyToResponseId) ? TicketResponse::find((int) $replyToResponseId) : null;
                     if ($targetResponse === null || (int) $targetResponse->ticket_id !== (int) $ticket->id) {
                         $validator->errors()->add('reply_to_id', 'Tanggapan yang dibalas tidak ditemukan pada laporan ini.');
-
-                        return;
-                    }
-                }
-
-                $replyChannel = $this->resolvedReplyChannel();
-                $sendToSocial = $this->has('send_to_social') ? $this->boolean('send_to_social') : true;
-                if (! $this->boolean('force_internal') && $sendToSocial && in_array($replyChannel, ['dm', 'both'], true)) {
-                    $bubble = $ticket;
-                    $replyToCommentId = $this->input('reply_to_comment_id');
-                    if ($ticket->socialPlatform() === 'instagram' && is_numeric($replyToCommentId) && (int) $replyToCommentId !== $ticket->id) {
-                        $candidate = Ticket::find((int) $replyToCommentId);
-                        if ($candidate !== null) {
-                            $bubble = $candidate;
-                        }
-                    }
-
-                    $eligibility = app(PrivateReplyEligibility::class)->forTicket($ticket, $bubble, $targetResponse);
-                    if (! $eligibility['eligible']) {
-                        $validator->errors()->add('reply_channel', $eligibility['reason'] ?? 'DM tidak dapat dikirim untuk komentar ini.');
 
                         return;
                     }

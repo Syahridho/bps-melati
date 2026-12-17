@@ -12,8 +12,8 @@ export function AppSidebarHeader({ breadcrumbs = [] }: { breadcrumbs?: Breadcrum
   const { isOperatorTim } = useAuthRole();
 
     return (
-        <header className="border-sidebar-border/50 flex h-16 shrink-0 items-center border-b px-4 transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12 md:px-6">
-            <div className="flex w-full items-center justify-between gap-4">
+        <header className="border-sidebar-border/50 flex h-14 shrink-0 items-center border-b px-3 transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12 sm:h-16 sm:px-4 md:px-6">
+            <div className="flex w-full min-w-0 items-center justify-between gap-2 sm:gap-4">
                 <div className="flex min-w-0 flex-row items-center gap-2">
                     <SidebarTrigger className="-ml-1 shrink-0" />
                     <Breadcrumbs breadcrumbs={breadcrumbs} />

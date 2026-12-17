@@ -89,6 +89,19 @@ abstract class Controller
             || $filter->contains($ratingComment)
             || collect($responsesPayload)->contains('has_profanity', true);
 
+        $routePrefix = $user instanceof User
+            ? ($user->isAdmin() ? 'dashboard.admin' : ($user->isOperatorTim() ? 'dashboard.operator-tim' : 'dashboard.operator'))
+            : 'dashboard.operator';
+
+        $ticket->loadMissing(['parentTicket', 'childTickets']);
+
+        $dmWindowExpiresAt = $ticket->dm_window_expires_at
+            ?? ($ticket->last_inbound_dm_at ? Ticket::computeDmWindowExpiresAt($ticket->last_inbound_dm_at) : null);
+
+        $creationReason = $ticket->responses
+            ->first(fn ($r): bool => (bool) $r->is_system && str_starts_with((string) $r->message, 'Tiket baru dibuat:'))
+            ?->message;
+
         return array_merge([
             'id' => $ticket->id,
             'ticket_number' => $ticket->ticket_number,
@@ -106,6 +119,21 @@ abstract class Controller
             'source_app' => $ticket->source_app,
             'channel_type' => $ticket->channel_type ?? 'comment',
             'sender_igsid' => $ticket->sender_igsid,
+            'last_inbound_dm_at' => $ticket->last_inbound_dm_at?->toIso8601String(),
+            'dm_window_expires_at' => $dmWindowExpiresAt?->toIso8601String(),
+            'creation_reason' => $creationReason,
+            'parent_ticket' => $ticket->parentTicket ? [
+                'id' => $ticket->parentTicket->id,
+                'ticket_number' => $ticket->parentTicket->ticket_number,
+                'status' => $ticket->parentTicket->status,
+                'url' => route("{$routePrefix}.incoming-reports.show", ['ticketNumber' => $ticket->parentTicket->ticket_number]),
+            ] : null,
+            'child_tickets' => $ticket->childTickets->map(fn (Ticket $child): array => [
+                'id' => $child->id,
+                'ticket_number' => $child->ticket_number,
+                'status' => $child->status,
+                'url' => route("{$routePrefix}.incoming-reports.show", ['ticketNumber' => $child->ticket_number]),
+            ])->values()->all(),
             'channel' => $ticket->channel?->name ?? '-',
             'external_permalink' => $ticket->external_permalink,
             'created_by_name' => $ticket->creator?->name,

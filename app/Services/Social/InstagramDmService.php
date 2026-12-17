@@ -38,6 +38,7 @@ class InstagramDmService
         private readonly TicketLifecycleService $lifecycleService,
         private readonly RuleRepository $ruleRepository,
         private readonly CommentClassifier $classifier,
+        private readonly ResolveInstagramDmTicket $ticketResolver,
     ) {}
 
     /**
@@ -119,7 +120,7 @@ class InstagramDmService
 
         $lock = Cache::lock("ig-dm:sender:{$senderIgsid}", 15);
 
-        return $lock->block(10, function () use ($parsed, $profile, $channel, $knownTicketByIgsid, $importRunId, $isBackfill): array {
+        return $lock->block(10, function () use ($parsed, $profile, $channel, $importRunId, $isBackfill): array {
             if ($this->isAlreadyIngested($parsed['mid'])) {
                 return [
                     'status' => 'duplicate',
@@ -130,13 +131,27 @@ class InstagramDmService
                 ];
             }
 
-            $existing = $knownTicketByIgsid ?? $this->findRelatedTicket($channel, $parsed['sender_id'], $profile['username']);
+            $resolution = DB::transaction(fn (): array => $this->ticketResolver->resolve(
+                $channel,
+                $parsed['sender_id'],
+                $profile['username'],
+                $parsed['occurred_at'],
+                $parsed['mid'],
+            ), 3);
 
-            if ($existing !== null) {
-                return $this->appendToExistingTicket($existing, $parsed, $profile, $isBackfill);
+            if ($resolution['action'] === 'append' && $resolution['target'] instanceof Ticket) {
+                return $this->appendToExistingTicket($resolution['target'], $parsed, $profile, $isBackfill);
             }
 
-            return $this->createNewDmTicket($channel, $parsed, $profile, $importRunId, $isBackfill);
+            return $this->createNewDmTicket(
+                $channel,
+                $parsed,
+                $profile,
+                $importRunId,
+                $isBackfill,
+                $resolution['parent_ticket'],
+                $resolution['reason_label'],
+            );
         });
     }
 
@@ -573,13 +588,22 @@ class InstagramDmService
                 throw $e;
             }
 
+            $updates = [];
+            if ($locked->last_inbound_dm_at === null || $locked->last_inbound_dm_at->lt($parsed['occurred_at'])) {
+                $updates['last_inbound_dm_at'] = $parsed['occurred_at'];
+                $updates['dm_window_expires_at'] = Ticket::computeDmWindowExpiresAt($parsed['occurred_at']);
+            }
             if (! $isBackfill) {
-                $updates = ['is_read' => false];
+                $updates['is_read'] = false;
                 if (blank($locked->sender_igsid)) {
                     $updates['sender_igsid'] = $parsed['sender_id'];
                 }
+            }
+            if ($updates !== []) {
                 $locked->update($updates);
-                $locked->touch();
+                if (! $isBackfill) {
+                    $locked->touch();
+                }
             }
 
             return $resp;
@@ -635,16 +659,29 @@ class InstagramDmService
      * @param  array{username: string|null, name: string|null, display: string}  $profile
      * @return array<string, mixed>
      */
-    private function createNewDmTicket(Channel $channel, array $parsed, array $profile, ?int $importRunId, bool $isBackfill): array
-    {
+    private function createNewDmTicket(
+        Channel $channel,
+        array $parsed,
+        array $profile,
+        ?int $importRunId,
+        bool $isBackfill,
+        ?Ticket $parentTicket = null,
+        ?string $creationReasonLabel = null,
+    ): array {
         $rules = $this->ruleRepository->rules();
         $classification = null;
 
         if ($parsed['text'] === '[Lampiran]' && $parsed['attachments'] !== []) {
-            $classification = (string) config('services.social_import.default_classification', 'permintaan_informasi');
+            $classification = $parentTicket?->classification
+                ?? (string) config('services.social_import.default_classification', 'permintaan_informasi');
         } else {
             $result = $this->classifier->classify($parsed['text'], $rules);
             $classification = $result['jenis'] ?? null;
+
+            if ($classification === null && $parentTicket !== null) {
+                $classification = $parentTicket->classification
+                    ?: (string) config('services.social_import.default_classification', 'permintaan_informasi');
+            }
 
             if ($classification === null) {
                 return [
@@ -679,11 +716,14 @@ class InstagramDmService
                 'is_read' => false,
                 'source_app' => 'social_instagram',
                 'channel_type' => 'dm',
+                'parent_ticket_id' => $parentTicket?->id,
                 'is_backfill' => $isBackfill,
                 'import_run_id' => $importRunId,
                 'created_by' => null,
                 'external_id' => $parsed['mid'],
                 'external_occurred_at' => $parsed['occurred_at'],
+                'last_inbound_dm_at' => $parsed['occurred_at'],
+                'dm_window_expires_at' => Ticket::computeDmWindowExpiresAt($parsed['occurred_at']),
                 'external_author_handle' => $profile['username'] ?? $parsed['sender_id'],
                 'sender_igsid' => $parsed['sender_id'],
                 'ig_username' => $profile['username'],
@@ -714,6 +754,40 @@ class InstagramDmService
                 'ticket_number' => $ticket->ticket_number,
             ]);
             $this->notifier->notifyBatch('Instagram DM', [$ticket]);
+        }
+
+        if ($parentTicket !== null) {
+            $reasonSuffix = filled($creationReasonLabel) ? " ({$creationReasonLabel})" : '';
+            $systemNote = TicketResponse::create([
+                'ticket_id' => $parentTicket->id,
+                'user_id' => null,
+                'type' => 'sistem',
+                'is_internal' => false,
+                'is_system' => true,
+                'message' => "Pelapor mengirim DM baru. Dilanjutkan di tiket {$ticket->ticket_number}{$reasonSuffix}.",
+                'sent_at' => $parsed['occurred_at'],
+            ]);
+
+            if (filled($creationReasonLabel)) {
+                TicketResponse::create([
+                    'ticket_id' => $ticket->id,
+                    'user_id' => null,
+                    'type' => 'sistem',
+                    'is_internal' => false,
+                    'is_system' => true,
+                    'message' => "{$creationReasonLabel}.",
+                    'sent_at' => $parsed['occurred_at'],
+                ]);
+            }
+
+            if (! $isBackfill) {
+                app(TicketCacheInvalidator::class)->invalidateTicket($parentTicket);
+                SafeBroadcast::send('TicketUpdated', fn () => TicketUpdated::dispatch($parentTicket, $systemNote), [
+                    'ticket_id' => $parentTicket->id,
+                    'ticket_number' => $parentTicket->ticket_number,
+                    'response_id' => $systemNote->id,
+                ]);
+            }
         }
 
         AuditLogger::log(

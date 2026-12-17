@@ -195,6 +195,18 @@ class SocialCommentImporter
         $createdTickets = NewReportNotificationService::withoutNotifications(function () use ($platform, $channel, $comments, $since, $until, $isBackfill, $skipExisting, $importRunId, $recordSkip, &$classifications, &$threadReplies): array {
             $createdTickets = [];
 
+            // Proses komentar top-level lebih dulu lalu balasan (urut waktu) agar tiket induk
+            // sudah terbentuk sebelum balasan (termasuk balasan akun resmi) dilampirkan.
+            usort($comments, static function (NormalizedSocialComment $a, NormalizedSocialComment $b): int {
+                $aIsReply = filled($a->parentCommentId) ? 1 : 0;
+                $bIsReply = filled($b->parentCommentId) ? 1 : 0;
+                if ($aIsReply !== $bIsReply) {
+                    return $aIsReply <=> $bIsReply;
+                }
+
+                return $a->occurredAt->getTimestamp() <=> $b->occurredAt->getTimestamp();
+            });
+
             foreach ($comments as $comment) {
                 if (trim($comment->content) === '') {
                     $recordSkip(CommentSkipReason::TooShort);
@@ -214,18 +226,32 @@ class SocialCommentImporter
                     continue;
                 }
 
-                if ($this->isOwnAccount($platform, $comment)) {
-                    $recordSkip(CommentSkipReason::OwnAccount);
-
-                    continue;
-                }
-
                 if ($this->isOwnReply($platform, $comment->externalId)) {
                     Log::info('Komentar sosial dilewati (balasan sendiri).', [
                         'platform' => $platform,
                         'external_id' => $comment->externalId,
                     ]);
                     $recordSkip(CommentSkipReason::OwnReply);
+
+                    continue;
+                }
+
+                if ($this->isOwnAccount($platform, $comment)) {
+                    if (in_array($platform, ['facebook', 'youtube'], true) && filled($comment->parentCommentId)) {
+                        $attachedOfficial = $this->attachOfficialDirectReplyToRoot($platform, $channel, $comment);
+                        if ($attachedOfficial === true) {
+                            $threadReplies++;
+
+                            continue;
+                        }
+                        if ($attachedOfficial === false) {
+                            $recordSkip(CommentSkipReason::Duplicate);
+
+                            continue;
+                        }
+                    }
+
+                    $recordSkip(CommentSkipReason::OwnAccount);
 
                     continue;
                 }
@@ -249,7 +275,7 @@ class SocialCommentImporter
                     ->where('external_id', $comment->externalId)
                     ->exists()
                     || ($platform === 'instagram' && TicketResponse::query()->where('ig_comment_id', $comment->externalId)->exists())
-                    || TicketResponse::query()->where('idempotency_key', "social_inbound:{$platform}:{$comment->externalId}")->exists()) {
+                    || TicketResponse::query()->where('idempotency_key', $this->inboundIdempotencyKey($platform, $comment->externalId))->exists()) {
                     $recordSkip(CommentSkipReason::Duplicate);
 
                     continue;
@@ -579,18 +605,7 @@ class SocialCommentImporter
 
     private function resolveChannel(string $platform): ?Channel
     {
-        $slug = match ($platform) {
-            'youtube' => 'sosial-media-youtube',
-            'facebook' => 'sosial-media-facebook',
-            'instagram' => 'sosial-media-instagram',
-            default => null,
-        };
-
-        if ($slug === null) {
-            return null;
-        }
-
-        return Channel::where('slug', $slug)->first();
+        return CommentImportRun::resolveChannelFor($platform);
     }
 
     private function resolveFetcher(string $platform): SocialCommentFetcher
@@ -641,6 +656,96 @@ class SocialCommentImporter
         return CommentSkipReason::Unclassified;
     }
 
+    private function inboundIdempotencyKey(string $platform, string $externalId): string
+    {
+        $raw = "social_inbound:{$platform}:{$externalId}";
+
+        return strlen($raw) <= 191 ? $raw : 'social_in:'.sha1($raw);
+    }
+
+    /**
+     * Lampirkan balasan akun resmi yang dibuat langsung di Facebook/YouTube ke tiket akar.
+     *
+     * @return bool|null true jika terlampir, false jika duplikat, null jika tiket akar tidak ditemukan
+     */
+    private function attachOfficialDirectReplyToRoot(
+        string $platform,
+        Channel $channel,
+        NormalizedSocialComment $comment,
+    ): ?bool {
+        $parentId = trim((string) $comment->parentCommentId);
+        if ($parentId === '') {
+            return null;
+        }
+
+        $rootTicket = Ticket::query()
+            ->where('channel_id', $channel->id)
+            ->where('external_id', $parentId)
+            ->first();
+
+        if ($rootTicket === null) {
+            return null;
+        }
+
+        $idempotencyKey = $this->inboundIdempotencyKey($platform, $comment->externalId);
+        if (TicketResponse::query()->where('idempotency_key', $idempotencyKey)->exists()) {
+            return false;
+        }
+
+        $hasOfficialReply = $rootTicket->responses()
+            ->where('is_internal', false)
+            ->where('is_system', false)
+            ->where(function ($q) use ($platform): void {
+                $q->whereNotNull('user_id')
+                    ->orWhere('is_echo', true)
+                    ->orWhere('source', "{$platform}_direct");
+            })
+            ->exists();
+
+        try {
+            $response = TicketResponse::create([
+                'ticket_id' => $rootTicket->id,
+                'user_id' => null,
+                'type' => $hasOfficialReply ? 'respon_substantif' : 'respon_awal',
+                'is_internal' => false,
+                'is_system' => false,
+                'is_echo' => true,
+                'message' => $comment->content,
+                'ig_username' => $comment->authorName ?: $channel->name,
+                'source' => "{$platform}_direct",
+                'idempotency_key' => $idempotencyKey,
+                'email_status' => EmailStatus::Skipped,
+                'sent_at' => $comment->occurredAt,
+            ]);
+
+            $response->forceFill([
+                'created_at' => $comment->occurredAt,
+                'updated_at' => $comment->occurredAt,
+            ])->saveQuietly();
+        } catch (QueryException $e) {
+            if ($this->isUniqueViolation($e)) {
+                return false;
+            }
+
+            throw $e;
+        }
+
+        if ($rootTicket->status === 'baru') {
+            $rootTicket->update([
+                'status' => 'respon_awal',
+                'last_staff_response_at' => $comment->occurredAt,
+            ]);
+        } elseif ($rootTicket->last_staff_response_at === null || $rootTicket->last_staff_response_at->lt($comment->occurredAt)) {
+            $rootTicket->update([
+                'last_staff_response_at' => $comment->occurredAt,
+            ]);
+        }
+
+        app(TicketCacheInvalidator::class)->invalidateTicket($rootTicket);
+
+        return true;
+    }
+
     /**
      * Lampirkan balasan komentar Facebook/YouTube ke tiket akar jika ditemukan.
      *
@@ -666,7 +771,7 @@ class SocialCommentImporter
             return null;
         }
 
-        $idempotencyKey = "social_inbound:{$platform}:{$comment->externalId}";
+        $idempotencyKey = $this->inboundIdempotencyKey($platform, $comment->externalId);
 
         try {
             $response = TicketResponse::create([

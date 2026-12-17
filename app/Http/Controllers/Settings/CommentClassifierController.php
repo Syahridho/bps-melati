@@ -140,7 +140,7 @@ class CommentClassifierController extends Controller
     public function import(RunSocialImportRequest $request): JsonResponse
     {
         $platform = $request->validated('platform');
-        $platforms = $platform === 'all' ? ['youtube', 'facebook', 'instagram', 'instagram_dm'] : [$platform];
+        $platforms = $platform === 'all' ? CommentImportRun::PLATFORMS : [$platform];
         $range = $request->resolvedRange();
         $skipExisting = $request->has('skip_existing') ? $request->boolean('skip_existing') : true;
         $maxComments = (int) ($request->validated('max_comments') ?? config('services.social_import.backfill.default_max_comments', 5000));
@@ -155,7 +155,7 @@ class CommentClassifierController extends Controller
                 continue;
             }
 
-            if ($p === 'instagram_dm') {
+            if (in_array($p, ['instagram_dm', 'facebook_dm'], true)) {
                 $run = CommentImportRun::create([
                     'platform' => $p,
                     'is_backfill' => false,
@@ -352,12 +352,12 @@ class CommentClassifierController extends Controller
      */
     private function allPlatformStatuses(): array
     {
-        return [
-            'youtube' => CommentImportRun::statusPayloadFor('youtube'),
-            'facebook' => CommentImportRun::statusPayloadFor('facebook'),
-            'instagram' => CommentImportRun::statusPayloadFor('instagram'),
-            'instagram_dm' => CommentImportRun::statusPayloadFor('instagram_dm'),
-        ];
+        $statuses = [];
+        foreach (CommentImportRun::PLATFORMS as $platform) {
+            $statuses[$platform] = CommentImportRun::statusPayloadFor($platform);
+        }
+
+        return $statuses;
     }
 
     private function isPlatformLocked(string $platform): bool
@@ -383,6 +383,7 @@ class CommentClassifierController extends Controller
             'facebook' => 'Facebook',
             'instagram' => 'Instagram',
             'instagram_dm' => 'Instagram DM',
+            'facebook_dm' => 'Facebook DM',
             default => ucfirst($platform),
         };
     }

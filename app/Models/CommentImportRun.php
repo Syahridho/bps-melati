@@ -17,6 +17,64 @@ class CommentImportRun extends Model
 
     public const SUMMARY_CACHE_VERSION_KEY = 'social_import:summary:version';
 
+    /**
+     * Urutan resmi sumber impor media sosial (sumber kebenaran tunggal).
+     *
+     * @var list<string>
+     */
+    public const PLATFORMS = ['youtube', 'facebook', 'facebook_dm', 'instagram', 'instagram_dm'];
+
+    /**
+     * Pemetaan sumber impor ke platform channel sosial (sumber kebenaran tunggal).
+     *
+     * @var array<string, string>
+     */
+    public const CHANNEL_PLATFORM_MAP = [
+        'youtube' => 'youtube',
+        'facebook' => 'facebook',
+        'facebook_dm' => 'facebook',
+        'instagram' => 'instagram',
+        'instagram_dm' => 'instagram',
+    ];
+
+    /**
+     * Pemetaan platform channel sosial ke slug pada tabel `channels`.
+     *
+     * @var array<string, string>
+     */
+    public const CHANNEL_SLUG_MAP = [
+        'youtube' => 'sosial-media-youtube',
+        'facebook' => 'sosial-media-facebook',
+        'instagram' => 'sosial-media-instagram',
+    ];
+
+    public static function channelPlatformFor(string $source): ?string
+    {
+        return self::CHANNEL_PLATFORM_MAP[$source] ?? null;
+    }
+
+    public static function channelSlugFor(string $source): ?string
+    {
+        $platform = self::channelPlatformFor($source);
+
+        return $platform !== null ? (self::CHANNEL_SLUG_MAP[$platform] ?? null) : null;
+    }
+
+    public static function resolveChannelFor(string $source, bool $activeOnly = false): ?Channel
+    {
+        $slug = self::channelSlugFor($source);
+        if ($slug === null) {
+            return null;
+        }
+
+        $query = Channel::query()->where('slug', $slug);
+        if ($activeOnly) {
+            $query->where('is_active', true);
+        }
+
+        return $query->first();
+    }
+
     protected $fillable = [
         'platform',
         'is_backfill',
@@ -166,7 +224,7 @@ class CommentImportRun extends Model
     public static function aggregateSummary(string $period = '7d', string $platform = 'all', string $source = 'all'): array
     {
         $period = in_array($period, ['today', '7d', '30d', 'all'], true) ? $period : '7d';
-        $platform = in_array($platform, ['all', 'youtube', 'facebook', 'instagram', 'instagram_dm'], true) ? $platform : 'all';
+        $platform = in_array($platform, array_merge(['all'], self::PLATFORMS), true) ? $platform : 'all';
         $source = in_array($source, ['all', 'manual', 'schedule'], true) ? $source : 'all';
 
         $version = (string) Cache::rememberForever(
@@ -300,10 +358,14 @@ class CommentImportRun extends Model
 
         // Jangan biarkan status running/queued menggantung selamanya bila worker mati.
         if ($latest->isStaleRunning()) {
+            $defaultTimeoutMessage = (int) $latest->fetched === 0
+                ? 'Proses impor tidak diproses dalam 3 menit (timeout). Pastikan queue worker / Horizon sedang berjalan.'
+                : 'Proses impor terhenti sebelum selesai (timeout).';
+
             $latest->update([
                 'status' => 'failed',
                 'finished_at' => now(),
-                'error_message' => $latest->error_message ?: 'Proses impor terhenti sebelum selesai (timeout).',
+                'error_message' => $latest->error_message ?: $defaultTimeoutMessage,
             ]);
         }
 
@@ -400,7 +462,7 @@ class CommentImportRun extends Model
         string $status = 'all',
         int $perPage = 10,
     ): array {
-        $platform = in_array($platform, ['all', 'youtube', 'facebook', 'instagram', 'instagram_dm'], true) ? $platform : 'all';
+        $platform = in_array($platform, array_merge(['all'], self::PLATFORMS), true) ? $platform : 'all';
         $source = in_array($source, ['all', 'manual', 'schedule'], true) ? $source : 'all';
         $status = in_array($status, ['all', 'success', 'failed', 'running', 'cancelled'], true) ? $status : 'all';
         $perPage = max(5, min(25, $perPage));

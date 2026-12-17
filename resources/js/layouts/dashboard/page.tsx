@@ -15,7 +15,7 @@ export default function AdminPage({ title, description, breadcrumbs, children }:
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={title} />
-            <div className="px-4 py-6">
+            <div className="min-w-0 p-3 sm:p-4 lg:p-6">
                 {title && <Heading title={title} description={description} />}
 
                 {children ?? <p className="text-muted-foreground text-sm">Halaman {title?.toLowerCase() ?? 'ini'} — konten menyusul.</p>}

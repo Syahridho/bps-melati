@@ -77,7 +77,7 @@ class InstagramDuplicateReplyGuard
         $threadTicketIds = $threadTickets->pluck('id')->push($ticket->id)->unique()->all();
 
         $responses = TicketResponse::query()
-            ->with('user')
+            ->with(['user', 'socialDelivery'])
             ->where('is_internal', false)
             ->where('is_system', false)
             ->where(function ($q) use ($ticket, $threadTicketIds): void {
@@ -122,6 +122,17 @@ class InstagramDuplicateReplyGuard
         foreach ($responses as $resp) {
             // Hanya balasan resmi (petugas atau akun resmi langsung dari IG), bukan komentar pelapor.
             if ($resp->user_id === null && $resp->source !== 'instagram_direct') {
+                continue;
+            }
+
+            // Abaikan balasan DM saja atau balasan komentar publik yang gagal/dilewati pengirimannya.
+            $delivery = $resp->socialDelivery;
+            if ($resp->channel_type === 'dm' || $delivery?->reply_channel === 'dm') {
+                continue;
+            }
+
+            $deliveryStatus = $delivery?->status?->value;
+            if ($deliveryStatus !== null && in_array($deliveryStatus, ['failed', 'skipped'], true)) {
                 continue;
             }
 

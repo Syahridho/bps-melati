@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Webhooks;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\ProcessFacebookWebhookJob;
 use App\Jobs\ProcessInstagramWebhookJob;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -80,6 +81,8 @@ class InstagramWebhookController extends Controller
 
         if ($object === 'instagram' && $eventCount > 0) {
             ProcessInstagramWebhookJob::dispatch($payload);
+        } elseif ($object === 'page' && $eventCount > 0) {
+            ProcessFacebookWebhookJob::dispatch($payload);
         }
 
         return response('EVENT_RECEIVED', 200, ['Content-Type' => 'text/plain']);

@@ -7,6 +7,7 @@ import {
     formatDateTime,
     PlatformIcon,
     platformLabel,
+    PLATFORMS,
     SKIP_REASON_LABELS,
     STATUS_BADGE_CLASSES,
     STATUS_LABELS,
@@ -87,7 +88,7 @@ function DistributionInline({ item }: { item: SocialImportHistoryItem }) {
     if (item.fetched === 0) {
         return (
             <span className="text-muted-foreground text-xs">
-                {item.platform === 'instagram_dm' ? 'Tidak ada DM baru' : 'Tidak ada komentar baru'}
+                {item.platform === 'instagram_dm' || item.platform === 'facebook_dm' ? 'Tidak ada DM baru' : 'Tidak ada komentar baru'}
             </span>
         );
     }
@@ -196,18 +197,11 @@ export function SocialImportHistoryModal({ open, onOpenChange, refreshSignal = 0
                                 <SelectItem value="all" className="text-xs">
                                     Semua platform
                                 </SelectItem>
-                                <SelectItem value="youtube" className="text-xs">
-                                    YouTube
-                                </SelectItem>
-                                <SelectItem value="facebook" className="text-xs">
-                                    Facebook
-                                </SelectItem>
-                                <SelectItem value="instagram" className="text-xs">
-                                    Instagram
-                                </SelectItem>
-                                <SelectItem value="instagram_dm" className="text-xs">
-                                    Instagram DM
-                                </SelectItem>
+                                {PLATFORMS.map((p) => (
+                                    <SelectItem key={p.key} value={p.key} className="text-xs">
+                                        {p.label}
+                                    </SelectItem>
+                                ))}
                             </SelectContent>
                         </Select>
 

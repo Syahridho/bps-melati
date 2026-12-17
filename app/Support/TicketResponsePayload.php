@@ -80,11 +80,18 @@ class TicketResponsePayload
         $isSystem = (bool) $response->is_system;
         $isInternal = (bool) $response->is_internal;
         $isInstagramDirect = $response->source === 'instagram_direct';
-        $isReporter = ! $isInstagramDirect && ($isSystem || $response->user_id === null || $response->type === 'balasan_pelapor');
-        $hideDeliveryStatus = $isReporter || $isInternal || $isInstagramDirect;
+        $isPlatformDirect = in_array($response->source, [
+            'instagram_direct',
+            'facebook_direct',
+            'youtube_direct',
+            'instagram_dm_direct',
+            'facebook_dm_direct',
+        ], true);
+        $isReporter = ! $isPlatformDirect && ($isSystem || $response->user_id === null || $response->type === 'balasan_pelapor');
+        $hideDeliveryStatus = $isReporter || $isInternal || $isPlatformDirect;
         $igHandle = $response->ig_username
-            ? '@'.ltrim($response->ig_username, '@')
-            : ($ticket->channel?->name ?? 'Instagram');
+            ? ($isInstagramDirect ? '@'.ltrim($response->ig_username, '@') : $response->ig_username)
+            : ($ticket->channel?->name ?? 'Akun Resmi');
         $rootReporterHandle = ltrim(mb_strtolower((string) ($ticket->instagramUsername() ?? '')), '@');
         $responseHandle = ltrim(mb_strtolower((string) ($response->ig_username ?? '')), '@');
         $isOtherParty = $isReporter
@@ -96,7 +103,7 @@ class TicketResponsePayload
 
         $userName = $isSystem
             ? 'Sistem'
-            : ($isInstagramDirect
+            : ($isPlatformDirect
                 ? $igHandle
                 : ($isReporter
                     ? ($response->ig_username
@@ -230,6 +237,9 @@ class TicketResponsePayload
             'is_from_ig_direct' => $isInstagramDirect,
             'ig_deleted_at' => $response->ig_deleted_at?->toIso8601String(),
             'source_response_id' => $response->source_response_id,
+            'resent_via_comment' => ! $isInternal
+                && $response->socialDelivery?->dm_status === SocialReplyStatus::Failed
+                && $response->deliveredResponse !== null,
             'reply_to_id' => $response->reply_to_id,
             'reply_to_ticket_id' => $response->reply_to_ticket_id,
             'reply_to' => $replyTo,

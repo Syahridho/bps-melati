@@ -97,22 +97,25 @@ function buildStatusMap(source?: Partial<SocialImportStatusMap> | null): SocialI
     }, {} as SocialImportStatusMap);
 }
 
+function isDmPlatform(platform: string): boolean {
+    return platform === 'instagram_dm' || platform === 'facebook_dm';
+}
+
 function summaryText(status: SocialImportStatus): string {
-    const parts =
-        status.platform === 'instagram_dm'
-            ? [
-                  `${numberFormatter.format(status.fetched)} diambil`,
-                  `${numberFormatter.format(status.created)} laporan baru`,
-                  `${numberFormatter.format(status.appended ?? 0)} ditambahkan ke tiket lama`,
-                  `${numberFormatter.format(status.reopened ?? 0)} dibuka kembali`,
-                  `${numberFormatter.format(status.echo ?? 0)} balasan akun resmi`,
-                  `${numberFormatter.format(status.skipped)} dilewati`,
-              ]
-            : [
-                  `${numberFormatter.format(status.fetched)} diambil`,
-                  `${numberFormatter.format(status.created)} laporan baru`,
-                  `${numberFormatter.format(status.skipped)} dilewati`,
-              ];
+    const parts = isDmPlatform(status.platform)
+        ? [
+              `${numberFormatter.format(status.fetched)} diambil`,
+              `${numberFormatter.format(status.created)} laporan baru`,
+              `${numberFormatter.format(status.appended ?? 0)} ditambahkan ke tiket lama`,
+              `${numberFormatter.format(status.reopened ?? 0)} dibuka kembali`,
+              `${numberFormatter.format(status.echo ?? 0)} balasan akun resmi`,
+              `${numberFormatter.format(status.skipped)} dilewati`,
+          ]
+        : [
+              `${numberFormatter.format(status.fetched)} diambil`,
+              `${numberFormatter.format(status.created)} laporan baru`,
+              `${numberFormatter.format(status.skipped)} dilewati`,
+          ];
 
     const reasons = Object.entries(status.skipped_reasons ?? {})
         .filter(([, count]) => count > 0)
@@ -125,8 +128,9 @@ function summaryText(status: SocialImportStatus): string {
 
 function successToastMessage(status: SocialImportStatus): string {
     const label = platformLabel(status.platform);
+    const unit = isDmPlatform(status.platform) ? 'pesan' : 'komentar';
 
-    return `Impor ${label} selesai. ${numberFormatter.format(status.fetched)} komentar diambil, ${numberFormatter.format(status.created)} laporan baru, ${numberFormatter.format(status.skipped)} dilewati.`;
+    return `Impor ${label} selesai. ${numberFormatter.format(status.fetched)} ${unit} diambil, ${numberFormatter.format(status.created)} laporan baru, ${numberFormatter.format(status.skipped)} dilewati.`;
 }
 
 export function SocialImportCard({ initialStatuses, initialSummary, backfillConfig }: SocialImportCardProps) {
@@ -659,7 +663,7 @@ export function SocialImportCard({ initialStatuses, initialSummary, backfillConf
                                             {!running && !isPending && (status.status === 'success' || status.status === 'completed' || status.status === 'cancelled') && status.started_at && (
                                                 <div className="space-y-1.5">
                                                     <p className="text-muted-foreground text-xs">{summaryText(status)}</p>
-                                                    {key === 'instagram_dm' && status.fetched > 0 && status.created === 0 ? (
+                                                    {isDmPlatform(key) && status.fetched > 0 && status.created === 0 ? (
                                                         <p className="text-muted-foreground text-[11px]">
                                                             {(status.appended ?? 0) + (status.reopened ?? 0) > 0
                                                                 ? 'Semua DM ditambahkan ke tiket yang sudah ada.'
@@ -673,7 +677,9 @@ export function SocialImportCard({ initialStatuses, initialSummary, backfillConf
                                                             status.fetched === 0
                                                                 ? key === 'instagram_dm'
                                                                     ? 'Meta mengembalikan 0 percakapan. Periksa izin pesan, token, dan role Instagram Tester (mode Development).'
-                                                                    : 'Tidak ada komentar baru.'
+                                                                    : key === 'facebook_dm'
+                                                                      ? 'Tidak ada DM baru.'
+                                                                      : 'Tidak ada komentar baru.'
                                                                 : 'Sebaran klasifikasi belum tersedia.'
                                                         }
                                                     />
@@ -781,15 +787,11 @@ export function SocialImportCard({ initialStatuses, initialSummary, backfillConf
                                         <SelectItem value="all" className="text-xs">
                                             Semua platform
                                         </SelectItem>
-                                        <SelectItem value="youtube" className="text-xs">
-                                            YouTube
-                                        </SelectItem>
-                                        <SelectItem value="facebook" className="text-xs">
-                                            Facebook
-                                        </SelectItem>
-                                        <SelectItem value="instagram" className="text-xs">
-                                            Instagram
-                                        </SelectItem>
+                                        {PLATFORMS.map((platform) => (
+                                            <SelectItem key={platform.key} value={platform.key} className="text-xs">
+                                                {platform.label}
+                                            </SelectItem>
+                                        ))}
                                     </SelectContent>
                                 </Select>
 

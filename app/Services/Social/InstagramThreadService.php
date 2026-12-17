@@ -80,7 +80,15 @@ class InstagramThreadService
             ->values()
             ->all();
 
+        $ticket->loadMissing(['parentTicket', 'childTickets']);
+        $linkedTickets = collect();
+        if ($ticket->parentTicket !== null) {
+            $linkedTickets->push($ticket->parentTicket);
+        }
+        $linkedTickets = $linkedTickets->concat($ticket->childTickets);
+
         $relatedTickets = $matched
+            ->concat($linkedTickets)
             ->filter(fn (Ticket $item): bool => $item->id !== $ticket->id)
             ->unique(fn (Ticket $item): string => $item->ticket_number)
             ->map(fn (Ticket $item): array => [

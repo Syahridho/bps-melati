@@ -14,12 +14,12 @@ const SUBCARD = 'border-muted/50 bg-muted/50 dark:bg-muted/30 rounded-lg border 
 export function ApiEndpointItem({ endpoint }: { endpoint: ApiEndpoint }) {
     return (
         <AccordionItem value={endpoint.id}>
-            <AccordionTrigger className="flex flex-col gap-1">
-                <div className="flex items-center justify-between gap-2">
+            <AccordionTrigger className="flex flex-col items-start gap-1.5 text-left">
+                <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1 sm:gap-2">
                     <span className="font-semibold">{endpoint.title}</span>
-                    <span className="text-muted-foreground text-xs font-medium">{endpoint.path}</span>
+                    <span className="text-muted-foreground min-w-0 text-xs font-medium break-all">{endpoint.path}</span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                     <MethodBadge method={endpoint.method} />
                     <Badge variant="outline" className="text-xs">
                         {authLabel(endpoint.auth)}

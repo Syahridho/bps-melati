@@ -20,25 +20,25 @@ export const TicketListItem = memo(function TicketListItem({ ticket, isPopoverOp
 
     return (
         <div className={cn('group hover:bg-muted/50 transition-colors', unread && 'bg-primary/[0.03]')}>
-            <div className="flex gap-3 px-4 py-3">
+            <div className="flex gap-2.5 px-3 py-3 sm:gap-3 sm:px-4">
                 <Link href={ticket.show_href} className="min-w-0 flex-1" onClick={() => onSelect?.(ticket.id)}>
                     <div className="mb-1">
                         <span className={cn('block truncate text-sm', unread ? 'text-foreground font-semibold' : 'text-foreground font-medium')}>
                             {ticket.display_title}
                         </span>
                     </div>
-                    <div className="text-muted-foreground mb-1 flex items-center gap-2 text-xs">
+                    <div className="text-muted-foreground mb-1 flex min-w-0 items-center gap-1.5 text-xs sm:gap-2">
                         {unread && <span className="inline-block size-2 shrink-0 rounded-full bg-blue-500" />}
-                        <span className={cn('text-foreground font-medium')}>{ticket.ticket_number}</span>
+                        <span className="text-foreground shrink-0 whitespace-nowrap font-medium">{ticket.ticket_number}</span>
                         {ticket.reporter_name && (
                             <>
-                                <span>•</span>
-                                <span>{ticket.reporter_name}</span>
+                                <span className="shrink-0">•</span>
+                                <span className="min-w-0 truncate">{ticket.reporter_name}</span>
                             </>
                         )}
                     </div>
                     {/* <p className="text-muted-foreground mb-2 truncate text-xs">{ticket.content}</p> */}
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                         <Badge variant={classificationVariant(ticket.classification)} className="text-[10px]">
                             {classificationLabel(ticket.classification)}
                         </Badge>
@@ -66,9 +66,11 @@ export const TicketListItem = memo(function TicketListItem({ ticket, isPopoverOp
                             </Badge>
                         ) : null}
                         <span className="text-muted-foreground text-[10px]">
-                            {ticket.channel === 'Instagram' && ticket.channel_type === 'dm' ? 'Instagram · DM' : ticket.channel}
+                            {(ticket.channel === 'Instagram' || ticket.channel === 'Facebook') && ticket.channel_type === 'dm'
+                                ? `${ticket.channel} · DM`
+                                : ticket.channel}
                         </span>
-                        {!ticket.is_read && ticket.has_dm_responses && (
+                        {!ticket.is_read && (ticket.has_dm_responses || ticket.channel_type === 'dm') && (
                             <Badge
                                 variant="outline"
                                 className="border-fuchsia-500/40 bg-fuchsia-500/10 text-[10px] text-fuchsia-700 dark:text-fuchsia-300"

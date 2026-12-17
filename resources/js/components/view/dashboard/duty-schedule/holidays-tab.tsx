@@ -59,15 +59,15 @@ export default function HolidaysTab({ holidays, holidayYear, holidayTypes, proce
     return (
         <div className="space-y-4">
             <Card>
-                <CardHeader className="flex-row items-start justify-between gap-2 pb-3">
-                    <div className="space-y-1">
+                <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0 space-y-1">
                         <CardTitle className="text-base">Tambah Hari Libur</CardTitle>
                         <p className="text-muted-foreground text-xs">
                             Isi dari SKB 3 Menteri atau kebijakan cuti bersama instansi. Tanggal yang sudah ada jadwal akan ditandai konflik, bukan
                             dihapus.
                         </p>
                     </div>
-                    <Button type="button" variant="outline" size="sm" onClick={() => setImportOpen(true)} className="shrink-0 gap-1.5">
+                    <Button type="button" variant="outline" size="sm" onClick={() => setImportOpen(true)} className="h-10 w-full shrink-0 gap-1.5 sm:h-8 sm:w-auto">
                         <FileSpreadsheet className="size-4" />
                         Import Excel
                     </Button>

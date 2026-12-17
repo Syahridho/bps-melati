@@ -40,7 +40,7 @@ export default function LoginLogsTab({ logs, logDate, todayDate, toleranceMinute
                     <Input
                         id="log-date"
                         type="date"
-                        className="h-8 w-40"
+                        className="h-10 w-full sm:h-8 sm:w-40"
                         value={logDate}
                         max={todayDate}
                         onChange={(event) => onDateChange(event.target.value)}

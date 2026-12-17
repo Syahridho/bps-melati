@@ -664,7 +664,9 @@ export function UnifiedChatTimeline({
                         const isDmResponse =
                             response.channel_type === 'dm' ||
                             response.source === 'instagram_dm' ||
-                            response.source === 'instagram_dm_direct';
+                            response.source === 'instagram_dm_direct' ||
+                            response.source === 'facebook_dm' ||
+                            response.source === 'facebook_dm_direct';
                         const triggerResponseReply = () =>
                             onReplyToTarget?.({
                                 kind: 'response',

@@ -239,13 +239,28 @@ export default function ShowIncomingReportsView() {
                     pengawasanByName={detailData.pengawasan_by_name}
                     kadarPengawasanDays={detailData.kadar_pengawasan_days}
                     badges={
-                        <TicketAssignmentBadges
-                            assignedToName={detailData.assigned_to_name}
-                            assignmentMode={activeAssignmentMode}
-                            recordedAssignmentMode={ticket.assignment_mode}
-                            alwaysShowMode
-                            isOrphaned={detailData.is_orphaned}
-                        />
+                        <>
+                            <TicketAssignmentBadges
+                                assignedToName={detailData.assigned_to_name}
+                                assignmentMode={activeAssignmentMode}
+                                recordedAssignmentMode={ticket.assignment_mode}
+                                alwaysShowMode
+                                isOrphaned={detailData.is_orphaned}
+                            />
+                            {detailData.parent_ticket ? (
+                                <a
+                                    href={detailData.parent_ticket.url}
+                                    className="border-primary/30 bg-primary/10 text-primary hover:bg-primary/15 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors"
+                                >
+                                    Lanjutan dari {detailData.parent_ticket.ticket_number}
+                                </a>
+                            ) : null}
+                            {detailData.creation_reason ? (
+                                <span className="border-border bg-muted/60 text-muted-foreground inline-flex max-w-full items-center rounded-full border px-2.5 py-0.5 text-[11px]">
+                                    {detailData.creation_reason}
+                                </span>
+                            ) : null}
+                        </>
                     }
                     actions={
                         <>
@@ -335,13 +350,13 @@ export default function ShowIncomingReportsView() {
                                 <a
                                     key={rel.id}
                                     href={rel.url}
-                                    className="hover:bg-accent inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors"
+                                    className="hover:bg-accent inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md border px-2.5 py-1.5 text-xs transition-colors"
                                 >
-                                    <span className="font-mono font-medium">{rel.ticket_number}</span>
-                                    <span className="text-muted-foreground">
+                                    <span className="shrink-0 whitespace-nowrap font-mono font-medium">{rel.ticket_number}</span>
+                                    <span className="text-muted-foreground min-w-0 truncate">
                                         {rel.username ? `@${rel.username}` : (rel.reporter_name ?? 'Pelapor')}
                                     </span>
-                                    <span className="bg-secondary text-secondary-foreground rounded px-1.5 py-0.5 text-[10px] capitalize">
+                                    <span className="bg-secondary text-secondary-foreground shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] capitalize">
                                         {rel.status.replace('_', ' ')}
                                     </span>
                                 </a>

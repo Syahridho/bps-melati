@@ -167,11 +167,11 @@ export default function DutyScheduleAdminView() {
                 <TodayDutyCard today={today} toleranceMinutes={lateToleranceMinutes} />
 
                 <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-                    <TabsList className="grid w-full grid-cols-2 sm:w-auto sm:grid-cols-4">
-                        <TabsTrigger value="jadwal">Jadwal Mingguan</TabsTrigger>
-                        <TabsTrigger value="cuti">Pengajuan Cuti</TabsTrigger>
-                        <TabsTrigger value="libur">Hari Libur</TabsTrigger>
-                        <TabsTrigger value="log">Log Login</TabsTrigger>
+                    <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:inline-flex sm:h-9 sm:w-auto">
+                        <TabsTrigger value="jadwal" className="py-2 sm:py-1">Jadwal Mingguan</TabsTrigger>
+                        <TabsTrigger value="cuti" className="py-2 sm:py-1">Pengajuan Cuti</TabsTrigger>
+                        <TabsTrigger value="libur" className="py-2 sm:py-1">Hari Libur</TabsTrigger>
+                        <TabsTrigger value="log" className="py-2 sm:py-1">Log Login</TabsTrigger>
                     </TabsList>
 
                     <TabsContent value="jadwal" className="space-y-4">
@@ -182,17 +182,17 @@ export default function DutyScheduleAdminView() {
                                     {week.is_current_week ? 'Minggu berjalan' : 'Minggu lain'}
                                 </p>
                             </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                                <Button variant="outline" size="sm" onClick={copyWeek} disabled={processing}>
+                            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+                                <Button variant="outline" size="sm" className="h-10 w-full sm:h-8 sm:w-auto" onClick={copyWeek} disabled={processing}>
                                     <Copy className="mr-1.5 size-3.5" /> Salin minggu lalu
                                 </Button>
-                                <Button variant="outline" size="sm" onClick={() => goToWeek(addDays(week.week_start, -7))}>
+                                <Button variant="outline" size="sm" className="h-10 w-full sm:h-8 sm:w-auto" onClick={() => goToWeek(addDays(week.week_start, -7))}>
                                     <ChevronLeft className="mr-1 size-4" /> Sebelumnya
                                 </Button>
-                                <Button variant="outline" size="sm" onClick={() => goToWeek(todayDate)} disabled={week.is_current_week}>
+                                <Button variant="outline" size="sm" className="h-10 w-full sm:h-8 sm:w-auto" onClick={() => goToWeek(todayDate)} disabled={week.is_current_week}>
                                     Minggu ini
                                 </Button>
-                                <Button variant="outline" size="sm" onClick={() => goToWeek(addDays(week.week_start, 7))}>
+                                <Button variant="outline" size="sm" className="h-10 w-full sm:h-8 sm:w-auto" onClick={() => goToWeek(addDays(week.week_start, 7))}>
                                     Berikutnya <ChevronRight className="ml-1 size-4" />
                                 </Button>
                             </div>

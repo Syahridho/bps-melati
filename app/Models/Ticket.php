@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Carbon;
 
 class Ticket extends Model
 {
@@ -33,12 +34,14 @@ class Ticket extends Model
         'external_occurred_at',
         'external_author_handle',
         'sender_igsid',
+        'psid',
         'media_id',
         'ig_comment_id',
         'ig_parent_id',
         'ig_root_comment_id',
         'instagram_thread_id',
         'merged_into_id',
+        'parent_ticket_id',
         'ig_username',
         'ig_deleted_at',
         'reporter_name',
@@ -64,6 +67,8 @@ class Ticket extends Model
         'has_been_completed',
         'closed_reason',
         'last_staff_response_at',
+        'last_inbound_dm_at',
+        'dm_window_expires_at',
         'is_pengawasan',
         'pengawasan_at',
         'pengawasan_by',
@@ -81,6 +86,8 @@ class Ticket extends Model
     {
         return [
             'external_occurred_at' => 'datetime',
+            'last_inbound_dm_at' => 'datetime',
+            'dm_window_expires_at' => 'datetime',
             'is_read' => 'boolean',
             'is_backfill' => 'boolean',
             'is_pengawasan' => 'boolean',
@@ -174,6 +181,25 @@ class Ticket extends Model
     public function flaggedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'flagged_by')->withTrashed();
+    }
+
+    public function parentTicket(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_ticket_id');
+    }
+
+    public function childTickets(): HasMany
+    {
+        return $this->hasMany(self::class, 'parent_ticket_id')->orderBy('id');
+    }
+
+    public static function computeDmWindowExpiresAt(Carbon $inboundAt): Carbon
+    {
+        $useHumanAgent = (bool) config('services.meta.use_human_agent_tag', true);
+
+        return $useHumanAgent
+            ? $inboundAt->copy()->addDays(7)
+            : $inboundAt->copy()->addHours(24);
     }
 
     public function attachments(): HasMany

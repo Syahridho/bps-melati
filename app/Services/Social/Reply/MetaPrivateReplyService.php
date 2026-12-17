@@ -88,18 +88,31 @@ class MetaPrivateReplyService
         );
     }
 
-    public function sendDirectMessage(string $igsid, string $message): PrivateReplyResult
+    public function sendDirectMessage(string $recipientId, string $message, bool $within24h = true, string $platform = 'instagram'): PrivateReplyResult
     {
-        $igsid = trim($igsid);
-        if ($igsid === '') {
+        $recipientId = trim($recipientId);
+        $isFacebook = $platform === 'facebook';
+
+        if ($recipientId === '') {
             return PrivateReplyResult::fail(
-                errorMessage: 'IGSID pengirim tidak ditemukan untuk mengirim DM.',
-                errorCode: 'missing_igsid',
+                errorMessage: $isFacebook
+                    ? 'PSID pengirim tidak ditemukan untuk mengirim DM Facebook.'
+                    : 'IGSID pengirim tidak ditemukan untuk mengirim DM.',
+                errorCode: $isFacebook ? 'missing_psid' : 'missing_igsid',
             );
         }
 
+        $pageId = trim((string) config('services.meta.page_id', ''));
         $igUserId = trim((string) config('services.meta.ig_user_id', ''));
-        if ($igUserId === '') {
+
+        if ($isFacebook && $pageId === '') {
+            return PrivateReplyResult::fail(
+                errorMessage: 'Facebook Page ID belum dikonfigurasi.',
+                errorCode: 'missing_page_id',
+            );
+        }
+
+        if (! $isFacebook && $igUserId === '') {
             return PrivateReplyResult::fail(
                 errorMessage: 'Instagram Business User ID belum dikonfigurasi.',
                 errorCode: 'missing_ig_user_id',
@@ -113,7 +126,6 @@ class MetaPrivateReplyService
             );
         }
 
-        $pageId = trim((string) config('services.meta.page_id', ''));
         $token = app(MetaTokenService::class)->resolvePageToken($pageId !== '' ? $pageId : null);
         if ($token === null) {
             return PrivateReplyResult::fail(
@@ -125,28 +137,110 @@ class MetaPrivateReplyService
         $version = trim((string) config('services.meta.graph_version', 'v19.0'));
         $timeout = max(5, (int) config('services.social_import.reply.timeout', 15));
         $connectTimeout = max(2, (int) config('services.social_import.reply.connect_timeout', 5));
-        $endpoint = "/{$igUserId}/messages";
+        $endpoint = $isFacebook ? "/{$pageId}/messages" : "/{$igUserId}/messages";
         $url = "https://graph.facebook.com/{$version}{$endpoint}";
 
-        Log::info('[IG-DM-SEND] Mengirim DM via Send API.', [
+        $useHumanAgent = (bool) config('services.meta.use_human_agent_tag', true);
+        $payload = [
+            'recipient' => ['id' => $recipientId],
+            'message' => ['text' => $message],
+            'messaging_type' => (! $within24h && $useHumanAgent) ? 'MESSAGE_TAG' : 'RESPONSE',
+        ];
+        if (! $within24h && $useHumanAgent) {
+            $payload['tag'] = 'HUMAN_AGENT';
+        }
+
+        Log::info($isFacebook ? '[FB-DM-SEND] Mengirim DM Messenger via Send API.' : '[IG-DM-SEND] Mengirim DM via Send API.', [
             'endpoint' => $endpoint,
-            'recipient_igsid' => $igsid,
+            $isFacebook ? 'recipient_psid' : 'recipient_igsid' => $recipientId,
+            'messaging_type' => $payload['messaging_type'],
         ]);
 
-        return $this->dispatchMessageRequest(
-            'instagram',
+        $result = $this->dispatchMessageRequest(
+            $isFacebook ? 'facebook' : 'instagram',
             $endpoint,
             $url,
             $token,
-            $igsid,
-            [
-                'recipient' => ['id' => $igsid],
-                'message' => ['text' => $message],
-                'messaging_type' => 'RESPONSE',
-            ],
+            $recipientId,
+            $payload,
             $connectTimeout,
             $timeout,
         );
+
+        // Jika MESSAGE_TAG (HUMAN_AGENT) ditolak izinnya (kode 10/200), coba sekali lagi dengan RESPONSE
+        // untuk kasus pelapor sebenarnya baru mengirim DM < 24 jam yang belum tersinkron.
+        if (
+            ! $result->success
+            && $payload['messaging_type'] === 'MESSAGE_TAG'
+            && in_array((int) ($result->errorCode ?? 0), [10, 200], true)
+        ) {
+            $responsePayload = [
+                'recipient' => ['id' => $recipientId],
+                'message' => ['text' => $message],
+                'messaging_type' => 'RESPONSE',
+            ];
+
+            Log::info($isFacebook ? '[FB-DM-SEND] Fallback MESSAGE_TAG -> RESPONSE.' : '[IG-DM-SEND] Fallback MESSAGE_TAG -> RESPONSE.', [
+                'endpoint' => $endpoint,
+                $isFacebook ? 'recipient_psid' : 'recipient_igsid' => $recipientId,
+            ]);
+
+            $fallbackResult = $this->dispatchMessageRequest(
+                $isFacebook ? 'facebook' : 'instagram',
+                $endpoint,
+                $url,
+                $token,
+                $recipientId,
+                $responsePayload,
+                $connectTimeout,
+                $timeout,
+            );
+
+            if ($fallbackResult->success) {
+                return $fallbackResult;
+            }
+        }
+
+        // Pada integrasi Instagram API with Facebook Login (Page Access Token via graph.facebook.com),
+        // sebagian app/versi Graph mewajibkan endpoint /{page_id}/messages untuk Send API berbasis IGSID.
+        if (
+            ! $result->success
+            && ! $isFacebook
+            && $within24h
+            && $pageId !== ''
+            && $pageId !== $igUserId
+            && in_array((int) ($result->errorCode ?? 0), [10, 200], true)
+        ) {
+            $pageEndpoint = "/{$pageId}/messages";
+            $pageUrl = "https://graph.facebook.com/{$version}{$pageEndpoint}";
+            $pagePayload = [
+                'recipient' => ['id' => $recipientId],
+                'message' => ['text' => $message],
+                'messaging_type' => 'RESPONSE',
+            ];
+
+            Log::info('[IG-DM-SEND] Fallback endpoint /{ig_user_id}/messages -> /{page_id}/messages.', [
+                'endpoint' => $pageEndpoint,
+                'recipient_igsid' => $recipientId,
+            ]);
+
+            $pageFallbackResult = $this->dispatchMessageRequest(
+                'instagram',
+                $pageEndpoint,
+                $pageUrl,
+                $token,
+                $recipientId,
+                $pagePayload,
+                $connectTimeout,
+                $timeout,
+            );
+
+            if ($pageFallbackResult->success) {
+                return $pageFallbackResult;
+            }
+        }
+
+        return $result;
     }
 
     /**
@@ -247,8 +341,10 @@ class MetaPrivateReplyService
             'endpoint' => $endpoint,
             'target_external_id' => $externalCommentId,
             'http_status' => $status,
+            'graph_type' => $error['type'] ?? null,
             'graph_code' => $code,
             'graph_subcode' => $subcode,
+            'graph_message' => $rawSummary,
             'fbtrace_id' => $error['fbtrace_id'] ?? null,
         ]);
 
@@ -275,19 +371,15 @@ class MetaPrivateReplyService
             );
         }
 
-        if ($subcode === 2534022 || preg_match('/2534022|24.?hour/i', $rawMessage) === 1) {
+        if (
+            $subcode === 2534022
+            || (int) $code === 2018278
+            || $subcode === 2018278
+            || preg_match('/2534022|2018278|outside.*window|24.?hour/i', $rawMessage) === 1
+        ) {
             return PrivateReplyResult::fail(
-                errorMessage: 'Jendela 24 jam sudah berakhir. Pelapor perlu mengirim DM lagi.',
-                errorCode: $code,
-                errorSubcode: $subcode,
-                rawError: $rawSummary,
-            );
-        }
-
-        if ((int) $code === 2018278 || $subcode === 2018278 || preg_match('/outside.*window|2018278/i', $rawMessage) === 1) {
-            return PrivateReplyResult::fail(
-                errorMessage: 'Jendela waktu 7 hari untuk mengirim DM ke komentar ini sudah lewat. Balas di komentar.',
-                errorCode: '2018278',
+                errorMessage: 'Instagram menolak DM karena di luar jendela pengiriman. Pelapor perlu mengirim DM baru, atau izin Human Agent belum aktif di app Meta.',
+                errorCode: (int) $code === 2018278 || $subcode === 2018278 ? '2018278' : $code,
                 errorSubcode: $subcode,
                 rawError: $rawSummary,
             );
@@ -295,7 +387,7 @@ class MetaPrivateReplyService
 
         if (in_array((int) $code, [10, 200], true)) {
             return PrivateReplyResult::fail(
-                errorMessage: 'Izin instagram_manage_messages belum disetujui atau penerima belum menjadi Instagram Tester di aplikasi Meta (mode pengembangan).',
+                errorMessage: 'App Meta belum punya izin mengirim DM ke akun ini (cek mode Development/Live dan App Review).',
                 errorCode: $code,
                 errorSubcode: $subcode,
                 rawError: $rawSummary,
@@ -321,7 +413,7 @@ class MetaPrivateReplyService
         }
 
         return PrivateReplyResult::fail(
-            errorMessage: "Gagal mengirim DM ke {$platform} (kode {$code}): {$rawSummary}",
+            errorMessage: $rawMessage !== '' ? $rawMessage : "Gagal mengirim DM ke {$platform} (kode {$code}): {$rawSummary}",
             errorCode: $code,
             errorSubcode: $subcode,
             rawError: $rawSummary,

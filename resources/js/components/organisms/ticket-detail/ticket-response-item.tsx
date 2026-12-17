@@ -218,7 +218,9 @@ export function TicketResponseItem({
                             )}
                             {(response.channel_type === 'dm' ||
                                 response.source === 'instagram_dm' ||
-                                response.source === 'instagram_dm_direct') && (
+                                response.source === 'instagram_dm_direct' ||
+                                response.source === 'facebook_dm' ||
+                                response.source === 'facebook_dm_direct') && (
                                 <Badge
                                     variant="outline"
                                     className="h-4 border-fuchsia-500/40 bg-fuchsia-500/10 px-1.5 py-0 text-[10px] text-fuchsia-700 dark:text-fuchsia-300"
@@ -589,22 +591,46 @@ export function TicketResponseItem({
                                     Gagal mengirim DM {socialPlatformLabel(socialDelivery.platform)}:{' '}
                                     {socialDelivery.dm_error_message || 'Terjadi kesalahan saat mengirim DM.'}
                                 </p>
-                                <p className="text-muted-foreground text-[11px]">Balas di komentar jika DM tidak dapat dikirim.</p>
+                                {response.resent_via_comment ? (
+                                    <Badge
+                                        variant="outline"
+                                        className="mt-1 h-4 border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[10px] text-emerald-700 dark:text-emerald-400"
+                                    >
+                                        Dikirim ulang lewat komentar
+                                    </Badge>
+                                ) : (
+                                    <p className="text-muted-foreground text-[11px]">Balas di komentar jika DM tidak dapat dikirim.</p>
+                                )}
                             </div>
                         </div>
 
                         {resendSocialUrl && (
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={resendingSocial}
-                                className="bg-background h-8 gap-1.5 text-xs"
-                                onClick={() => doResendSocial(resendSocialUrl, { channel: 'dm' })}
-                            >
-                                <RefreshCw className={cn('size-3', resendingSocial && 'animate-spin')} />
-                                {resendingSocial ? 'Mengirim...' : 'Kirim ulang DM'}
-                            </Button>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={resendingSocial}
+                                    className="bg-background h-8 gap-1.5 text-xs"
+                                    onClick={() => doResendSocial(resendSocialUrl, { channel: 'dm' })}
+                                >
+                                    <RefreshCw className={cn('size-3', resendingSocial && 'animate-spin')} />
+                                    {resendingSocial ? 'Mengirim...' : 'Kirim ulang DM'}
+                                </Button>
+                                {socialDelivery.reply_channel === 'dm' && socialDelivery.status === 'skipped' && !response.resent_via_comment && (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={resendingSocial}
+                                        className="bg-background h-8 gap-1.5 text-xs"
+                                        onClick={() => doResendSocial(resendSocialUrl, { channel: 'comment' })}
+                                    >
+                                        <Send className="size-3" />
+                                        Balas di komentar
+                                    </Button>
+                                )}
+                            </div>
                         )}
                     </div>
                 )}

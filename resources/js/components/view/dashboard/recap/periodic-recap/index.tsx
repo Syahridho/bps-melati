@@ -59,8 +59,8 @@ export default function PeriodicRecapView({
             ]}
         >
             <div className="flex flex-col gap-4 pb-10">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                    <div className="grid w-full grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
                         <RekapViewModeSelect value={tampilan} onValueChange={handleViewModeChange} />
 
                         <RekapStatusSelect value={status} onValueChange={(val) => handleParamChange('status', val)} />
@@ -125,7 +125,7 @@ export default function PeriodicRecapView({
                             dialogTitle={`Export PDF — Rekap Periodik ${periodeLabel}${chat === '1' ? ' (dengan chat)' : ''}`}
                             frameTitle={`Pratinjau rekap ${periodeLabel}`}
                             frameId={PRINT_FRAME_ID}
-                            dialogContentClassName="max-w-6xl"
+                            dialogContentClassName="max-w-[calc(100vw-1.5rem)] lg:max-w-6xl"
                             dialogDescription="Pratinjau di bawah adalah dokumen berorientasi landscape lengkap dengan kop surat. Gunakan tombol Cetak lalu pilih “Save as PDF” pada dialog printer untuk menyimpan berkas."
                         />
                     </div>
