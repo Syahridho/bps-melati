@@ -16,6 +16,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
@@ -381,8 +382,8 @@ class LeaveRequestService
 
         return [
             'has_attachment' => true,
-            'attachment_url' => route('leave-requests.attachment', $leave),
-            'attachment_download_url' => route('leave-requests.attachment', ['leaveRequest' => $leave, 'download' => 1]),
+            'attachment_url' => Route::has('leave-requests.attachment') ? route('leave-requests.attachment', $leave) : null,
+            'attachment_download_url' => Route::has('leave-requests.attachment') ? route('leave-requests.attachment', ['leaveRequest' => $leave, 'download' => 1]) : null,
             'attachment_name' => $leave->safeAttachmentFilename($mime),
             'attachment_mime' => $mime,
             'attachment_size' => $size,

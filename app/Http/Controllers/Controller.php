@@ -148,6 +148,7 @@ abstract class Controller
             'reopen_count' => (int) ($ticket->reopen_count ?? 0),
             'has_been_completed' => (bool) $ticket->has_been_completed,
             'closed_reason' => $ticket->closed_reason,
+            ...AutoCloseTickets::slaPayload($ticket),
             'rating' => $ticket->rating,
             'rating_comment' => $ticket->rating_comment,
             'rated_at' => $ticket->rated_at?->toIso8601String(),

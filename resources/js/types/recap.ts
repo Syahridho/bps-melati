@@ -6,6 +6,7 @@ export interface RekapRow {
     aspirasi: number;
     permintaan_informasi: number;
     jumlah: number;
+    kedaluwarsa?: number;
     children: RekapRow[];
 }
 
@@ -35,13 +36,15 @@ export interface RekapMatrixRow {
     /** period key -> breakdown 4 kolom klasifikasi */
     perPeriod: Record<string, RekapPeriodCounts>;
     jumlah: number;
+    kedaluwarsa?: number;
     children: RekapMatrixRow[];
 }
 
 export interface RekapMatrixTotals {
     jumlah: number;
+    kedaluwarsa?: number;
     /** period key -> breakdown 4 kolom klasifikasi */
-    [period: string]: RekapPeriodCounts | number;
+    [period: string]: RekapPeriodCounts | number | undefined;
 }
 
 export interface RekapMatrixPeriodColumn {
@@ -61,6 +64,8 @@ export interface MonthlyRecapProps {
     year: string;
     month: string;
     status?: string;
+    kedaluwarsa?: string;
+    showExpired?: boolean;
     years: PeriodOption[];
     months: PeriodOption[];
     periodLabel: string;
@@ -77,6 +82,8 @@ export interface PeriodicRecapProps {
     periodeLabel: string;
     tampilan: RekapViewMode;
     status?: string;
+    kedaluwarsa?: string;
+    showExpired?: boolean;
     chat?: string;
     chat_limit?: string;
     chat_limit_max?: number;

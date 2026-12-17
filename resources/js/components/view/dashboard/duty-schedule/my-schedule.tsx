@@ -1,6 +1,5 @@
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import LeaveHistoryPanel from '@/components/view/dashboard/duty-schedule/leave-history-panel';
 import OperatorCalendar from '@/components/view/dashboard/duty-schedule/operator-calendar';
 import AdminPage from '@/layouts/dashboard/page';
 import { formatDate } from '@/lib/duty-date';
@@ -22,9 +21,6 @@ export default function MyDutyScheduleView() {
         leaveTypes,
         holidays,
         workWeekdays,
-        leaveHistory,
-        leaveHistoryEndpoint,
-        leaveStatuses,
         flash,
     } = usePage<MyDutyScheduleProps>().props;
 
@@ -48,7 +44,7 @@ export default function MyDutyScheduleView() {
     return (
         <AdminPage
             title="Jadwal Saya"
-            description="Kalender piket bulanan, hari libur, cuti, dan riwayat pengajuan Anda. Ajukan cuti langsung dari kalender."
+            description="Kalender jadwal piket On Duty / Off Duty bulanan dan daftar hari libur."
             breadcrumbs={[{ title: 'Jadwal Saya', href: route('dashboard.operator.duty-schedule.index') }]}
         >
             <div className="space-y-4">
@@ -108,8 +104,6 @@ export default function MyDutyScheduleView() {
                     workWeekdays={workWeekdays}
                     todayDate={todayDate}
                 />
-
-                <LeaveHistoryPanel initial={leaveHistory} endpoint={leaveHistoryEndpoint} leaveTypes={leaveTypes} leaveStatuses={leaveStatuses} />
 
                 <Card>
                     <CardHeader className="pb-3">

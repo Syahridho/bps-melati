@@ -26,10 +26,11 @@ class MonthlyRecapController extends Controller
         [$year, $month] = $this->resolveParams($request->query('year'), $request->query('month'));
         $period = sprintf('%04d-%02d', $year, $month);
         $status = $this->resolveStatusParam($request->query('status'));
+        $kedaluwarsa = $this->resolveKedaluwarsaParam($request->query('kedaluwarsa'));
 
         return Inertia::render('dashboard/admin/recap/monthly-recap/index', array_merge(
             $this->render($period, $status),
-            $this->filterPayload($year, $month, $status)
+            $this->filterPayload($year, $month, $status, $kedaluwarsa)
         ));
     }
 
@@ -38,10 +39,11 @@ class MonthlyRecapController extends Controller
         [$year, $month] = $this->resolveParams($request->query('year'), $request->query('month'));
         $period = sprintf('%04d-%02d', $year, $month);
         $status = $this->resolveStatusParam($request->query('status'));
+        $kedaluwarsa = $this->resolveKedaluwarsaParam($request->query('kedaluwarsa'));
 
         return view('recap.monthly-print', array_merge(
             $this->render($period, $status),
-            $this->filterPayload($year, $month, $status)
+            $this->filterPayload($year, $month, $status, $kedaluwarsa)
         ));
     }
 
@@ -50,13 +52,14 @@ class MonthlyRecapController extends Controller
         [$year, $month] = $this->resolveParams($request->query('year'), $request->query('month'));
         $period = sprintf('%04d-%02d', $year, $month);
         $status = $this->resolveStatusParam($request->query('status'));
+        $kedaluwarsa = $this->resolveKedaluwarsaParam($request->query('kedaluwarsa'));
         $periodeStr = str_replace(' ', '-', RekapReport::formatPeriod($period, 'F Y'));
         $filename = ExportFilename::make('Rekap-Bulanan', $periodeStr, 'xls');
 
         return response()
             ->view('recap.monthly-excel', array_merge(
                 $this->render($period, $status),
-                $this->filterPayload($year, $month, $status)
+                $this->filterPayload($year, $month, $status, $kedaluwarsa)
             ))
             ->header('Content-Type', 'application/vnd.ms-excel; charset=utf-8')
             ->header('Content-Disposition', 'attachment; filename="'.$filename.'"');
@@ -89,6 +92,11 @@ class MonthlyRecapController extends Controller
         return is_string($statusInput) && in_array($statusInput, $allowed, true) ? $statusInput : 'all';
     }
 
+    private function resolveKedaluwarsaParam(mixed $input): string
+    {
+        return ($input === '0' || $input === 0 || $input === false || $input === 'false') ? '0' : '1';
+    }
+
     /**
      * @return array{0: int, 1: int}
      */
@@ -119,7 +127,7 @@ class MonthlyRecapController extends Controller
         return [$year, $month];
     }
 
-    private function filterPayload(int $selectedYear, int $selectedMonth, string $status = 'all'): array
+    private function filterPayload(int $selectedYear, int $selectedMonth, string $status = 'all', string $kedaluwarsa = '1'): array
     {
         $years = RekapYears::get();
         $yearOptions = array_map(fn (string $y): array => [
@@ -144,6 +152,8 @@ class MonthlyRecapController extends Controller
             'year' => (string) $selectedYear,
             'month' => (string) $selectedMonth,
             'status' => $status,
+            'kedaluwarsa' => $kedaluwarsa,
+            'showExpired' => $kedaluwarsa === '1',
             'years' => $yearOptions,
             'months' => $months,
         ];
@@ -152,11 +162,30 @@ class MonthlyRecapController extends Controller
     private function buildReport(string $period, string $status = 'all'): array
     {
         $counts = RekapReport::countsByChannel($period, $status);
+        $expiredByChannel = RekapReport::expiredCountsByChannel($period, $status);
         $rows = RekapReport::rowsFor($counts);
 
+        $rowsWithExpired = array_map(function (array $row) use ($expiredByChannel): array {
+            $children = array_map(function (array $child) use ($expiredByChannel): array {
+                $child['kedaluwarsa'] = (int) ($expiredByChannel[$child['channel_id'] ?? 0] ?? 0);
+
+                return $child;
+            }, $row['children'] ?? []);
+
+            $row['children'] = $children;
+            $row['kedaluwarsa'] = $children !== []
+                ? array_sum(array_column($children, 'kedaluwarsa'))
+                : (int) ($expiredByChannel[$row['channel_id'] ?? 0] ?? 0);
+
+            return $row;
+        }, $rows['rows']);
+
+        $totals = $rows['totals'];
+        $totals['kedaluwarsa'] = RekapReport::expiredTotalForPeriods([$period], $status);
+
         return [
-            'rows' => $rows['rows'],
-            'totals' => $rows['totals'],
+            'rows' => $rowsWithExpired,
+            'totals' => $totals,
             'period' => $period,
             'periodLabel' => RekapReport::formatPeriod($period, 'F Y'),
             'periods' => array_map(fn (string $value): array => [

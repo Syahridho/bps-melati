@@ -1,3 +1,8 @@
+@php
+    $showExpired = isset($showExpired) ? (bool) $showExpired : (($kedaluwarsa ?? '1') !== '0');
+    $colCount = $showExpired ? 7 : 6;
+    $dataColCount = $showExpired ? 6 : 5;
+@endphp
 <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
@@ -33,16 +38,16 @@
 <body>
     <table>
         <tr>
-            <td colspan="6" class="title">REKAP PENGADUAN BPS PROVINSI RIAU</td>
+            <td colspan="{{ $colCount }}" class="title">REKAP PENGADUAN BPS PROVINSI RIAU</td>
         </tr>
         <tr>
-            <td colspan="6" class="subtitle">BULAN : {{ mb_strtoupper($periodLabel) }}</td>
+            <td colspan="{{ $colCount }}" class="subtitle">BULAN : {{ mb_strtoupper($periodLabel) }}</td>
         </tr>
         <tr>
-            <td colspan="6" class="subtitle">STATUS : {{ mb_strtoupper(match ($status ?? 'all') { 'proses' => 'Proses', 'selesai' => 'Selesai', default => 'Semua' }) }}</td>
+            <td colspan="{{ $colCount }}" class="subtitle">STATUS : {{ mb_strtoupper(match ($status ?? 'all') { 'proses' => 'Proses', 'selesai' => 'Selesai', default => 'Semua' }) }}</td>
         </tr>
         <tr>
-            <td colspan="6"></td>
+            <td colspan="{{ $colCount }}"></td>
         </tr>
         <thead>
             <tr>
@@ -51,6 +56,9 @@
                 <th rowspan="2" class="header">Aspirasi</th>
                 <th rowspan="2" class="header">Permintaan Informasi</th>
                 <th rowspan="2" class="header">Jumlah</th>
+                @if ($showExpired)
+                    <th rowspan="2" class="header">Kedaluwarsa</th>
+                @endif
             </tr>
             <tr>
                 <th class="header">Layanan PST <span class="sub-header">(Pelayanan Statistik Terpadu)</span></th>
@@ -63,13 +71,16 @@
                 <tr class="{{ $hasChildren ? 'induk' : '' }}">
                     <td class="kanal">{{ $row['channel'] }}</td>
                     @if ($hasChildren)
-                        <td colspan="5"></td>
+                        <td colspan="{{ $dataColCount }}"></td>
                     @else
                         <td class="angka">{{ $row['pengaduan_pst'] }}</td>
                         <td class="angka">{{ $row['pengaduan_lainnya'] }}</td>
                         <td class="angka">{{ $row['aspirasi'] }}</td>
                         <td class="angka">{{ $row['permintaan_informasi'] }}</td>
                         <td class="angka">{{ $row['jumlah'] }}</td>
+                        @if ($showExpired)
+                            <td class="angka">{{ $row['kedaluwarsa'] ?? 0 }}</td>
+                        @endif
                     @endif
                 </tr>
 
@@ -82,12 +93,15 @@
                             <td class="angka">{{ $child['aspirasi'] }}</td>
                             <td class="angka">{{ $child['permintaan_informasi'] }}</td>
                             <td class="angka">{{ $child['jumlah'] }}</td>
+                            @if ($showExpired)
+                                <td class="angka">{{ $child['kedaluwarsa'] ?? 0 }}</td>
+                            @endif
                         </tr>
                     @endforeach
                 @endif
             @empty
                 <tr>
-                    <td colspan="6" style="text-align: center;">Belum ada data untuk periode ini.</td>
+                    <td colspan="{{ $colCount }}" style="text-align: center;">Belum ada data untuk periode ini.</td>
                 </tr>
             @endforelse
         </tbody>
@@ -99,6 +113,9 @@
                 <td class="angka">{{ $totals['aspirasi'] }}</td>
                 <td class="angka">{{ $totals['permintaan_informasi'] }}</td>
                 <td class="angka">{{ $totals['jumlah'] }}</td>
+                @if ($showExpired)
+                    <td class="angka">{{ $totals['kedaluwarsa'] ?? 0 }}</td>
+                @endif
             </tr>
         </tfoot>
     </table>
@@ -106,7 +123,7 @@
     <br/><br/>
     <table>
         <tr>
-            <td colspan="4"></td>
+            <td colspan="{{ $colCount - 2 }}"></td>
             <td colspan="2" style="text-align: center;">
                 {{ $penandaTangan['kota'] }}, {{ $penandaTangan['tanggal'] }}<br/>
                 <b>{{ $penandaTangan['jabatan'] }}</b><br/><br/><br/><br/>

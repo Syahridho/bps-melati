@@ -391,8 +391,7 @@ export default function WeeklyBoard({ week, operators, processing, onAssign, onR
 
             <p className="text-muted-foreground flex items-center gap-1 text-xs">
                 <CalendarDays className="size-3.5" />
-                Sabtu dan Minggu nonaktif. Hari ini dan hari yang sudah lewat terkunci (read-only). Merah = libur/cuti/konflik, kuning = pengajuan
-                menunggu, biru = hari ini.
+                Sabtu dan Minggu nonaktif. Hari ini dan hari yang sudah lewat terkunci (read-only). Merah = hari libur, biru = hari ini.
             </p>
 
             <AlertDialog open={confirmAction !== null} onOpenChange={(open) => !open && setConfirmAction(null)}>

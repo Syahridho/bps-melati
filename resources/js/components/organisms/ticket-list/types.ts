@@ -43,4 +43,15 @@ export interface TicketListEntry {
     show_assignment_mode_badge?: boolean;
     /** Server menghitung: mode aktif Claim, tanpa PIC, status terbuka. */
     can_claim?: boolean;
+
+    /** Status kedaluwarsa & sisa waktu SLA. */
+    closed_reason?: 'reporter' | 'staff' | 'auto_close' | null;
+    is_expired?: boolean;
+    has_ever_expired?: boolean;
+    expired_at?: string | null;
+    sla_waiting_for?: 'reporter' | 'operator' | null;
+    sla_waiting_label?: string | null;
+    sla_deadline_at?: string | null;
+    sla_remaining_seconds?: number | null;
+    sla_remaining_label?: string | null;
 }

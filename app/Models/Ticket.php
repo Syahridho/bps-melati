@@ -66,7 +66,11 @@ class Ticket extends Model
         'reopen_count',
         'has_been_completed',
         'closed_reason',
+        'is_expired',
+        'expired_at',
         'last_staff_response_at',
+        'sla_deadline_at',
+        'sla_waiting_for',
         'last_inbound_dm_at',
         'dm_window_expires_at',
         'is_pengawasan',
@@ -99,6 +103,9 @@ class Ticket extends Model
             'assigned_at' => 'datetime',
             'pengawasan_at' => 'datetime',
             'last_staff_response_at' => 'datetime',
+            'sla_deadline_at' => 'datetime',
+            'is_expired' => 'boolean',
+            'expired_at' => 'datetime',
             'sequence' => 'integer',
             'version' => 'integer',
             'is_flagged' => 'boolean',
@@ -274,26 +281,33 @@ class Ticket extends Model
      */
     public function checkAndAutoClose(): bool
     {
-        if ($this->status === 'selesai' || $this->last_staff_response_at === null) {
+        if ($this->status === 'selesai' || $this->sla_deadline_at === null) {
             return false;
         }
 
-        $action = app(AutoCloseTickets::class);
-        $days = $action->resolveWindows()[$this->classification] ?? null;
-
-        if ($days === null) {
+        if ($this->sla_waiting_for !== AutoCloseTickets::WAITING_FOR_REPORTER) {
             return false;
         }
 
-        $isCandidate = $action->candidateQuery($this->classification, $days)
-            ->whereKey($this->getKey())
-            ->exists();
-
-        if (! $isCandidate) {
+        if ($this->sla_deadline_at->isFuture()) {
             return false;
         }
 
-        return $action->closeOne((int) $this->getKey(), $days);
+        $days = $this->last_staff_response_at !== null
+            ? max(1, (int) round($this->last_staff_response_at->diffInHours($this->sla_deadline_at) / 24))
+            : 1;
+
+        return app(AutoCloseTickets::class)->closeOne((int) $this->getKey(), $days);
+    }
+
+    public function isExpiredTicket(): bool
+    {
+        return (bool) $this->is_expired;
+    }
+
+    public function slaBreaches(): HasMany
+    {
+        return $this->hasMany(TicketSlaBreach::class);
     }
 
     protected static function booted(): void
@@ -306,6 +320,17 @@ class Ticket extends Model
                     if ($ticket->isDirty($col)) {
                         $ticket->setAttribute($col, $ticket->getOriginal($col));
                     }
+                }
+            }
+            // Bila status Kadar Pengawasan atau last_staff_response_at diubah langsung saat hitung mundur aktif,
+            // sesuaikan tenggat agar tetap konsisten.
+            if ($ticket->status !== 'selesai' && $ticket->last_staff_response_at !== null && ! $ticket->isDirty('sla_deadline_at')) {
+                if ($ticket->isDirty('last_staff_response_at')) {
+                    $deadline = AutoCloseTickets::computeDeadlineFor($ticket, $ticket->last_staff_response_at);
+                    $ticket->sla_deadline_at = $deadline;
+                    $ticket->sla_waiting_for = $deadline !== null ? AutoCloseTickets::WAITING_FOR_REPORTER : null;
+                } elseif ($ticket->isDirty('is_pengawasan') && $ticket->sla_deadline_at !== null) {
+                    $ticket->sla_deadline_at = AutoCloseTickets::computeDeadlineFor($ticket, $ticket->last_staff_response_at);
                 }
             }
         });
@@ -451,6 +476,18 @@ class Ticket extends Model
         });
     }
 
+    /**
+     * Filter tiket yang pernah mengalami keterlambatan SLA (tercatat di `ticket_sla_breaches`).
+     */
+    public function scopeEverExpired(Builder $query): Builder
+    {
+        return $query->whereExists(function ($sub): void {
+            $sub->selectRaw('1')
+                ->from('ticket_sla_breaches')
+                ->whereColumn('ticket_sla_breaches.ticket_id', 'tickets.id');
+        });
+    }
+
     public function scopeApplyTabFilter(Builder $query, string $tab): Builder
     {
         return match ($tab) {
@@ -465,6 +502,7 @@ class Ticket extends Model
             'berkadar_pengawasan' => $query->where('is_pengawasan', true),
             'ditandai' => $query->where('is_flagged', true),
             'internal_unsent' => $query->withUnsentInternalResponse(),
+            'kedaluwarsa' => $query->where('is_expired', true),
             'selesai' => $query->where('status', 'selesai'),
             default => $query,
         };

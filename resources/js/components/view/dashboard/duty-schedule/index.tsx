@@ -1,6 +1,6 @@
+import AttendanceMatrixTab from '@/components/view/dashboard/duty-schedule/attendance-matrix-tab';
 import LoginLogsTab from '@/components/view/dashboard/duty-schedule/login-logs-tab';
 import HolidaysTab from '@/components/view/dashboard/duty-schedule/holidays-tab';
-import LeaveRequestsTab from '@/components/view/dashboard/duty-schedule/leave-requests-tab';
 import TodayDutyCard from '@/components/view/dashboard/duty-schedule/today-duty-card';
 import WeeklyBoard from '@/components/view/dashboard/duty-schedule/weekly-board';
 import { Button } from '@/components/ui/button';
@@ -14,11 +14,13 @@ import { ChevronLeft, ChevronRight, Copy } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
-const TABS = ['jadwal', 'cuti', 'libur', 'log'] as const;
+const TABS = ['jadwal', 'kehadiran', 'libur', 'log'] as const;
 
 export default function DutyScheduleAdminView() {
-    const { week, weekQuery, operators, leaveRequests, holidays, holidayYear, loginLogs, logDate, today, todayDate, leaveTypes, holidayTypes, lateToleranceMinutes, flash } =
+    const { week, weekQuery, operators, holidays, holidayYear, logMonth, currentMonth, allUsers = [], today, todayDate, holidayTypes, lateToleranceMinutes, flash } =
         usePage<DutyScheduleAdminProps>().props;
+    const resolvedCurrentMonth = currentMonth ?? todayDate.slice(0, 7);
+    const resolvedLogMonth = logMonth ?? resolvedCurrentMonth;
 
     const [processing, setProcessing] = useState(false);
 
@@ -43,7 +45,7 @@ export default function DutyScheduleAdminView() {
     const goToWeek = (date: string) => {
         router.get(
             route('dashboard.admin.duty-schedules.index'),
-            { week: date, log_date: logDate, holiday_year: holidayYear },
+            { week: date, log_month: resolvedLogMonth, holiday_year: holidayYear },
             { preserveScroll: true, preserveState: true },
         );
     };
@@ -111,19 +113,6 @@ export default function DutyScheduleAdminView() {
         );
     };
 
-    const decide = (action: 'approve' | 'reject') => (id: number, note: string) => {
-        setProcessing(true);
-        router.patch(
-            route(`dashboard.admin.leave-requests.${action}`, id),
-            { review_note: note },
-            {
-                preserveScroll: true,
-                onFinish: () => setProcessing(false),
-                onError: (errors) => toast.error(errors.review_note ?? 'Gagal memproses pengajuan.'),
-            },
-        );
-    };
-
     const createHoliday = (payload: { date: string; name: string; type: string }) => {
         setProcessing(true);
         router.post(route('dashboard.admin.holidays.store'), payload, {
@@ -141,18 +130,10 @@ export default function DutyScheduleAdminView() {
         });
     };
 
-    const changeLogDate = (date: string) => {
-        router.get(
-            route('dashboard.admin.duty-schedules.index'),
-            { week: weekQuery, log_date: date, holiday_year: holidayYear, tab: 'log' },
-            { preserveScroll: true, preserveState: true },
-        );
-    };
-
     const changeHolidayYear = (year: number) => {
         router.get(
             route('dashboard.admin.duty-schedules.index'),
-            { week: weekQuery, log_date: logDate, holiday_year: year, tab: 'libur' },
+            { week: weekQuery, log_month: resolvedLogMonth, holiday_year: year, tab: 'libur' },
             { preserveScroll: true, preserveState: true },
         );
     };
@@ -160,7 +141,7 @@ export default function DutyScheduleAdminView() {
     return (
         <AdminPage
             title="Jadwal Operator"
-            description="Susun piket mingguan, kelola pengajuan cuti, hari libur, dan pantau login operator yang bertugas."
+            description="Susun jadwal piket On Duty / Off Duty mingguan, pantau kehadiran bulanan, hari libur, dan log login operator."
             breadcrumbs={[{ title: 'Jadwal Operator', href: route('dashboard.admin.duty-schedules.index') }]}
         >
             <div className="space-y-4">
@@ -169,7 +150,7 @@ export default function DutyScheduleAdminView() {
                 <Tabs value={tab} onValueChange={setTab} className="space-y-4">
                     <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:inline-flex sm:h-9 sm:w-auto">
                         <TabsTrigger value="jadwal" className="py-2 sm:py-1">Jadwal Mingguan</TabsTrigger>
-                        <TabsTrigger value="cuti" className="py-2 sm:py-1">Pengajuan Cuti</TabsTrigger>
+                        <TabsTrigger value="kehadiran" className="py-2 sm:py-1">Kehadiran Bulanan</TabsTrigger>
                         <TabsTrigger value="libur" className="py-2 sm:py-1">Hari Libur</TabsTrigger>
                         <TabsTrigger value="log" className="py-2 sm:py-1">Log Login</TabsTrigger>
                     </TabsList>
@@ -208,13 +189,8 @@ export default function DutyScheduleAdminView() {
                         />
                     </TabsContent>
 
-                    <TabsContent value="cuti">
-                        <LeaveRequestsTab
-                            leaveRequests={leaveRequests}
-                            processing={processing}
-                            onApprove={decide('approve')}
-                            onReject={decide('reject')}
-                        />
+                    <TabsContent value="kehadiran">
+                        <AttendanceMatrixTab operators={operators} defaultMonth={todayDate.slice(0, 7)} />
                     </TabsContent>
 
                     <TabsContent value="libur">
@@ -230,19 +206,9 @@ export default function DutyScheduleAdminView() {
                     </TabsContent>
 
                     <TabsContent value="log">
-                        <LoginLogsTab
-                            logs={loginLogs}
-                            logDate={logDate}
-                            todayDate={todayDate}
-                            toleranceMinutes={lateToleranceMinutes}
-                            onDateChange={changeLogDate}
-                        />
+                        <LoginLogsTab users={allUsers} initialMonth={resolvedLogMonth} currentMonth={resolvedCurrentMonth} />
                     </TabsContent>
                 </Tabs>
-
-                <p className="text-muted-foreground text-xs">
-                    Tipe pengajuan tersedia: {Object.values(leaveTypes).join(', ')}.
-                </p>
             </div>
         </AdminPage>
     );

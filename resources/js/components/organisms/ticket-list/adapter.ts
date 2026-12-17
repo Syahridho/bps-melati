@@ -30,6 +30,14 @@ export function toTicketListEntry(ticket: TicketItem, routePrefix: string): Tick
         is_pengawasan: ticket.is_pengawasan,
         recently_answered_by: null,
         has_profanity: ticket.has_profanity,
+        closed_reason: ticket.closed_reason ?? null,
+        is_expired: ticket.is_expired ?? false,
+        expired_at: ticket.expired_at ?? null,
+        sla_waiting_for: ticket.sla_waiting_for ?? null,
+        sla_waiting_label: ticket.sla_waiting_label ?? null,
+        sla_deadline_at: ticket.sla_deadline_at ?? null,
+        sla_remaining_seconds: ticket.sla_remaining_seconds ?? null,
+        sla_remaining_label: ticket.sla_remaining_label ?? null,
     };
 }
 

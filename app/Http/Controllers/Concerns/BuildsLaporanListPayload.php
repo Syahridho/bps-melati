@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Concerns;
 
+use App\Actions\AutoCloseTickets;
 use App\Models\Ticket;
 
 trait BuildsLaporanListPayload
@@ -47,7 +48,7 @@ trait BuildsLaporanListPayload
             'assignment_mode' => $ticket->assignment_mode,
             // Hak klaim dihitung di server (mode aktif + PIC kosong + operator).
             'can_claim' => auth()->user()?->can('claim', $ticket) ?? false,
-        ], $this->profanityTicketProps($ticket));
+        ], AutoCloseTickets::slaPayload($ticket), $this->profanityTicketProps($ticket));
     }
 
     /**
@@ -80,10 +81,11 @@ trait BuildsLaporanListPayload
             'has_dm_responses' => (bool) ($ticket->has_dm_responses ?? false),
             'channel' => $ticket->channel?->name ?? '-',
             'closed_reason' => $ticket->closed_reason,
+            'has_ever_expired' => (bool) ($ticket->has_ever_expired ?? false),
             'completed_at' => $ticket->completed_at?->toIso8601String(),
             'created_at' => $ticket->created_at->toIso8601String(),
             'updated_at' => $ticket->updated_at->toIso8601String(),
-        ], $this->profanityTicketProps($ticket));
+        ], AutoCloseTickets::slaPayload($ticket), $this->profanityTicketProps($ticket));
     }
 
     private function resolveThreadTicketCount(Ticket $ticket): int

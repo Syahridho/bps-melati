@@ -4,9 +4,11 @@ namespace App\Services;
 
 use App\Models\AuditFlag;
 use App\Models\Ticket;
+use App\Models\TicketSlaBreach;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class OperatorPerformanceService
 {
@@ -136,6 +138,34 @@ class OperatorPerformanceService
             ->get()
             ->keyBy('assigned_to');
 
+        // Jumlah keterlambatan (kedaluwarsa SLA saat menunggu operator) per PIC.
+        $latenessAgg = collect();
+        if (Schema::hasTable('ticket_sla_breaches')) {
+            $latenessQuery = TicketSlaBreach::query()->whereNotNull('pic_user_id');
+            if (! $isSemua && $start && $end) {
+                $latenessQuery->whereBetween('expired_at', [$start, $end]);
+            }
+            $latenessAgg = $latenessQuery
+                ->groupBy('pic_user_id')
+                ->select(['pic_user_id', DB::raw('COUNT(*) as lateness_count')])
+                ->get()
+                ->keyBy('pic_user_id');
+        }
+
+        // Jumlah tiket ditutup otomatis (pelapor diam) terpisah — bukan pengurang nilai operator.
+        $autoClosedQuery = Ticket::query()
+            ->where('status', 'selesai')
+            ->where('closed_reason', 'auto_close')
+            ->whereNotNull('assigned_to');
+        if (! $isSemua && $start && $end) {
+            $autoClosedQuery->whereBetween('completed_at', [$start, $end]);
+        }
+        $autoClosedAgg = $autoClosedQuery
+            ->groupBy('assigned_to')
+            ->select(['assigned_to', DB::raw('COUNT(*) as auto_closed_count')])
+            ->get()
+            ->keyBy('assigned_to');
+
         $operators = User::withTrashed()
             ->whereIn('role', $roleValues)
             ->get();
@@ -161,6 +191,8 @@ class OperatorPerformanceService
             $completedCount = $completedOriginal ? (int) $completedOriginal->completed_count : 0;
 
             $inProgressCount = $inProgress ? (int) $inProgress->in_progress_count : 0;
+            $latenessCount = $latenessAgg->get($user->id) ? (int) $latenessAgg->get($user->id)->lateness_count : 0;
+            $autoClosedCount = $autoClosedAgg->get($user->id) ? (int) $autoClosedAgg->get($user->id)->auto_closed_count : 0;
 
             $isActive = (bool) $user->is_active;
             $isDeleted = $user->trashed();
@@ -179,6 +211,8 @@ class OperatorPerformanceService
                 'is_active' => $isActive,
                 'is_deleted' => $isDeleted,
                 'completed' => $completedCount,
+                'auto_closed' => $autoClosedCount,
+                'lateness_count' => $latenessCount,
                 'in_progress' => $inProgressCount,
                 'rating' => $avgRating, // Rating setelah exclude flag ditampilkan di UI
                 'rating_count' => $ratingCount, // Total rating sebelum exclude (untuk meets_min_ratings)

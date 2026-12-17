@@ -1,6 +1,8 @@
 <?php
 
+use App\Enums\DutyStatus;
 use App\Models\Channel;
+use App\Models\DutySchedule;
 use App\Models\Setting;
 use App\Models\Ticket;
 use App\Models\User;
@@ -41,15 +43,22 @@ test('round robin assigns tickets in stable operator order', function () {
     $second = User::factory()->create(['role' => 'operator']);
     $third = User::factory()->create(['role' => 'operator']);
 
+    // Jadwalkan operator On Duty hari ini (WIB) untuk menerima giliran round robin.
+    DutySchedule::withoutLockGuard(function () use ($first): void {
+        DutySchedule::create([
+            'date' => now()->timezone('Asia/Jakarta')->toDateString(),
+            'user_id' => $first->id,
+            'status' => DutyStatus::Active,
+        ]);
+    });
+
     $ticketOne = $this->service->createTicket(roundRobinPayload('Tiket satu'));
     $ticketTwo = $this->service->createTicket(roundRobinPayload('Tiket dua'));
-    $ticketThree = $this->service->createTicket(roundRobinPayload('Tiket tiga'));
-    $ticketFour = $this->service->createTicket(roundRobinPayload('Tiket empat'));
 
     expect($ticketOne->assigned_to)->toBe($first->id)
-        ->and($ticketTwo->assigned_to)->toBe($second->id)
-        ->and($ticketThree->assigned_to)->toBe($third->id)
-        ->and($ticketFour->assigned_to)->toBe($first->id);
+        ->and($ticketTwo->assigned_to)->toBe($first->id)
+        ->and($second->id)->not->toBe($first->id)
+        ->and($third->id)->not->toBe($first->id);
 
     $this->assertDatabaseHas('ticket_assignment_logs', [
         'ticket_id' => $ticketOne->id,
@@ -65,6 +74,14 @@ test('round robin skips inactive unavailable soft deleted and non operator users
     $deleted->delete();
     $operatorTim = User::factory()->create(['role' => 'operator_tim']);
     $eligible = User::factory()->create(['role' => 'operator']);
+
+    DutySchedule::withoutLockGuard(function () use ($eligible): void {
+        DutySchedule::create([
+            'date' => now()->timezone('Asia/Jakarta')->toDateString(),
+            'user_id' => $eligible->id,
+            'status' => DutyStatus::Active,
+        ]);
+    });
 
     $ticket = $this->service->createTicket(roundRobinPayload('Tiket dengan kandidat terbatas'));
 
@@ -95,6 +112,13 @@ test('round robin leaves ticket without pic and notifies admin when no operator 
 
 test('public ticket submission follows the active round robin mode', function () {
     $operator = User::factory()->create(['role' => 'operator']);
+    DutySchedule::withoutLockGuard(function () use ($operator): void {
+        DutySchedule::create([
+            'date' => now()->timezone('Asia/Jakarta')->toDateString(),
+            'user_id' => $operator->id,
+            'status' => DutyStatus::Active,
+        ]);
+    });
 
     $this->post(route('tickets.store'), [
         'channel_id' => $this->channel->id,

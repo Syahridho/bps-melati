@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\AutoCloseTickets;
 use App\Actions\CompleteTicketByReporter;
 use App\Actions\RecordReporterCompletionAudit;
 use App\Actions\ReplyFromReporter;
@@ -124,6 +125,8 @@ class TicketApiController extends Controller
             'satuan_tugas' => $ticket->satuan_tugas,
             'reporter_name' => $ticket->reporter_name,
             'status' => $ticket->status,
+            'closed_reason' => $ticket->closed_reason,
+            ...AutoCloseTickets::slaPayload($ticket),
             'created_at' => $ticket->created_at->toIso8601String(),
         ], now()->addHours(24));
 
@@ -146,6 +149,14 @@ class TicketApiController extends Controller
                 'classification' => $ticket->classification,
                 'title' => $filter->censor($ticket->title),
                 'status' => $ticket->status,
+                'closed_reason' => $ticket->closed_reason,
+                'is_expired' => $ticket->isExpiredTicket(),
+                'expired_at' => $ticket->isExpiredTicket()
+                    ? ($ticket->expired_at ?? $ticket->completed_at)?->copy()->timezone('Asia/Jakarta')->toIso8601String()
+                    : null,
+                'sla_deadline_at' => AutoCloseTickets::deadlineFor($ticket)?->copy()->timezone('Asia/Jakarta')->toIso8601String(),
+                'sla_remaining_seconds' => AutoCloseTickets::slaPayload($ticket)['sla_remaining_seconds'],
+                'sla_remaining_label' => AutoCloseTickets::slaPayload($ticket)['sla_remaining_label'],
                 'created_at' => $ticket->created_at->toIso8601String(),
                 'attachments' => $attachmentsData,
             ],
@@ -202,6 +213,8 @@ class TicketApiController extends Controller
             'reporter_name' => $ticket->reporter_name,
             'content' => $filter->censor($ticket->content),
             'status' => $ticket->status,
+            'closed_reason' => $ticket->closed_reason,
+            ...AutoCloseTickets::slaPayload($ticket),
             'channel' => $ticket->channel?->name ?? '-',
             'created_at' => $ticket->created_at->toIso8601String(),
             'completed_at' => $ticket->completed_at?->toIso8601String(),

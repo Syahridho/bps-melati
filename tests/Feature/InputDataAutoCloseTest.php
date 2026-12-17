@@ -122,8 +122,19 @@ test('batas hari mengikuti klasifikasi dan berubah saat pengaturan diubah', func
     expect($aspirasi->fresh()->status)->toBe('selesai')
         ->and($permintaan->fresh()->status)->toBe('respon_awal');
 
-    // Ubah pengaturan permintaan_informasi jadi 2 hari -> sekarang tertutup
+    // Perubahan pengaturan ke 2 hari hanya berlaku untuk balasan berikutnya,
+    // tidak mengubah tiket yang sudah punya tenggat sebelumnya.
     Setting::set('auto_close_permintaan_informasi_days', '2');
+    app(AutoCloseTickets::class)->handle();
+    expect($permintaan->fresh()->status)->toBe('respon_awal');
+
+    // Balasan petugas berikutnya memakai batas baru (2 hari).
+    $permintaan->responses()->create([
+        'user_id' => $this->admin->id,
+        'type' => 'respon_substantif',
+        'message' => 'Tanggapan ulang dengan batas baru.',
+        'sent_at' => Carbon::parse('2026-10-09 09:00:00'),
+    ]);
     app(AutoCloseTickets::class)->handle();
 
     expect($permintaan->fresh()->status)->toBe('selesai');

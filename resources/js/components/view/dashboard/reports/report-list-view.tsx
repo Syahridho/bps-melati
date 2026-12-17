@@ -119,7 +119,9 @@ export default function ReportListView({ mode = 'incoming' }: ReportListViewProp
 
                     {entries.length === 0 ? (
                         <div className="text-muted-foreground flex flex-col items-center justify-center gap-1 py-16 text-center">
-                            {isMyReports ? (
+                            {filters.filter === 'kedaluwarsa' ? (
+                                <p className="text-sm">Tidak ada laporan kedaluwarsa</p>
+                            ) : isMyReports ? (
                                 <MyReportsEmptyState
                                     hasActiveFilters={activeFilters.length > 0}
                                     assignmentMode={activeAssignmentMode}

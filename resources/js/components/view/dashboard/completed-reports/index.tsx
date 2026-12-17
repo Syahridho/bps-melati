@@ -79,7 +79,9 @@ export default function CompletedReportsView() {
 
                 {entries.length === 0 ? (
                     <div className="text-muted-foreground flex flex-col items-center justify-center py-16">
-                        <p className="text-sm">Tidak ada laporan pada rentang ini</p>
+                        <p className="text-sm">
+                            {filters.filter === 'kedaluwarsa' ? 'Tidak ada laporan kedaluwarsa' : 'Tidak ada laporan pada rentang ini'}
+                        </p>
                     </div>
                 ) : (
                     <TicketList

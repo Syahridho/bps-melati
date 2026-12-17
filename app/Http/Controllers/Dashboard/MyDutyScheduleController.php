@@ -66,8 +66,8 @@ class MyDutyScheduleController extends Controller
             'leaveTypes' => LeaveType::options(),
             'holidays' => $dutySchedules->holidayNamesAround($today),
             'workWeekdays' => array_map('intval', (array) config('duty_schedule.work_days', [])),
-            'leaveHistory' => $leaveRequests->historyFor($user),
-            'leaveHistoryEndpoint' => route('dashboard.operator.leave-history.index'),
+            'leaveHistory' => ['data' => []],
+            'leaveHistoryEndpoint' => '',
             'leaveStatuses' => collect(LeaveStatus::cases())
                 ->mapWithKeys(fn (LeaveStatus $status): array => [$status->value => $status->label()])
                 ->all(),

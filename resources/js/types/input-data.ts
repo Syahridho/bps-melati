@@ -30,6 +30,14 @@ export interface TicketItem {
     content: string;
     status: StatusType;
     is_pengawasan?: boolean;
+    closed_reason?: 'reporter' | 'staff' | 'auto_close' | null;
+    is_expired?: boolean;
+    expired_at?: string | null;
+    sla_waiting_for?: 'reporter' | 'operator' | null;
+    sla_waiting_label?: string | null;
+    sla_deadline_at?: string | null;
+    sla_remaining_seconds?: number | null;
+    sla_remaining_label?: string | null;
     is_flagged?: boolean;
     flagged_at?: string | null;
     flagged_by_name?: string | null;
@@ -152,6 +160,13 @@ export interface InputDataTicketDetail {
     rating_comment_original?: string | null;
     rated_at?: string | null;
     is_pengawasan?: boolean;
+    is_expired?: boolean;
+    expired_at?: string | null;
+    sla_waiting_for?: 'reporter' | 'operator' | null;
+    sla_waiting_label?: string | null;
+    sla_deadline_at?: string | null;
+    sla_remaining_seconds?: number | null;
+    sla_remaining_label?: string | null;
     pengawasan_at?: string | null;
     pengawasan_by_name?: string | null;
     is_flagged?: boolean;

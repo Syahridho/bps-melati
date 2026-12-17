@@ -105,3 +105,13 @@ Schedule::command('duty:notify-missing-logins')
     ->timezone('Asia/Jakarta')
     ->onOneServer()
     ->withoutOverlapping(5);
+
+// Tandai user On Duty tanpa aktivitas pada hari sebelumnya sebagai Tidak Hadir (idempotent + catch-up).
+Schedule::command('attendance:mark-absent')
+    ->dailyAt('00:05')
+    ->timezone('Asia/Jakarta')
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->onFailure(function (string $message): void {
+        Log::error('Jadwal attendance:mark-absent gagal dijalankan.', ['message' => $message]);
+    });

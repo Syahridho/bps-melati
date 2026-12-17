@@ -18,6 +18,7 @@ export type FilterTab =
     | 'berkadar_pengawasan'
     | 'ditandai'
     | 'internal_unsent'
+    | 'kedaluwarsa'
     | 'tanpa_pic'
     | 'tanpa_pic_kosong';
 
@@ -228,6 +229,14 @@ export interface InboxTicketItem {
     assigned_to_name?: string | null;
     assignment_mode?: 'free' | 'claim' | 'round_robin';
     can_claim?: boolean;
+    closed_reason?: ClosedReason | null;
+    is_expired?: boolean;
+    expired_at?: string | null;
+    sla_waiting_for?: 'reporter' | 'operator' | null;
+    sla_waiting_label?: string | null;
+    sla_deadline_at?: string | null;
+    sla_remaining_seconds?: number | null;
+    sla_remaining_label?: string | null;
     title_original?: string | null;
     content_original?: string | null;
     has_profanity?: boolean;
@@ -255,6 +264,7 @@ export interface IncomingReportsProps extends SharedData {
         berkadar_pengawasan: number;
         ditandai: number;
         internal_unsent?: number;
+        kedaluwarsa?: number;
         tanpa_pic: number;
         tanpa_pic_kosong: number;
     };
@@ -295,6 +305,13 @@ export interface TicketDetail {
     has_been_completed?: boolean;
     status_histories?: TicketStatusHistoryItem[];
     closed_reason: ClosedReason | null;
+    is_expired?: boolean;
+    expired_at?: string | null;
+    sla_waiting_for?: 'reporter' | 'operator' | null;
+    sla_waiting_label?: string | null;
+    sla_deadline_at?: string | null;
+    sla_remaining_seconds?: number | null;
+    sla_remaining_label?: string | null;
     rating?: number | null;
     rating_source?: 'reporter' | 'auto' | null;
     rating_comment?: string | null;

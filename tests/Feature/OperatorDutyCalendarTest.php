@@ -1,6 +1,5 @@
 <?php
 
-use App\Enums\LeaveStatus;
 use App\Models\DutySchedule;
 use App\Models\Holiday;
 use App\Models\LeaveRequest;
@@ -133,36 +132,23 @@ test('calendar cache is invalidated when a holiday is added and when leave is ap
         ->getJson(route('dashboard.operator.duty-calendar.index', ['month' => '2026-12']))
         ->assertOk()
         ->assertJsonPath('calendar.days.8.holiday.name', 'Libur Baru');
-
-    $leave = LeaveRequest::factory()->forOperator($this->operator)->between('2026-12-14', '2026-12-14')->create();
-
-    $this->actingAs($this->admin)
-        ->patch(route('dashboard.admin.leave-requests.approve', $leave))
-        ->assertRedirect();
-
-    $this->actingAs($this->operator)
-        ->getJson(route('dashboard.operator.duty-calendar.index', ['month' => '2026-12']))
-        ->assertOk()
-        ->assertJsonPath('calendar.days.13.my_leaves.0.status', LeaveStatus::Approved->value);
 });
 
-test('calendar is invalidated when a pending request is submitted', function () {
+test('calendar is invalidated when a duty schedule is assigned', function () {
     $this->actingAs($this->operator)
         ->getJson(route('dashboard.operator.duty-calendar.index', ['month' => '2026-12']))
         ->assertOk()
-        ->assertJsonPath('calendar.days.13.my_leaves', []);
+        ->assertJsonPath('calendar.days.13.duty', null);
 
-    $this->actingAs($this->operator)->post(route('dashboard.operator.leave-requests.store'), [
-        'type' => 'cuti',
-        'start_date' => '2026-12-14',
-        'end_date' => '2026-12-14',
-        'reason' => 'Keperluan keluarga.',
+    $this->actingAs($this->admin)->post(route('dashboard.admin.duty-schedules.assign'), [
+        'date' => '2026-12-14',
+        'user_id' => $this->operator->id,
     ])->assertRedirect()->assertSessionHasNoErrors();
 
     $this->actingAs($this->operator)
         ->getJson(route('dashboard.operator.duty-calendar.index', ['month' => '2026-12']))
         ->assertOk()
-        ->assertJsonPath('calendar.days.13.my_leaves.0.status', 'pending');
+        ->assertJsonPath('calendar.days.13.duty.is_mine', true);
 });
 
 test('calendar still serves data after the cache is flushed', function () {

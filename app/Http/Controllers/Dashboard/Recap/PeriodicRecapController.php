@@ -34,10 +34,11 @@ class PeriodicRecapController extends Controller
         $chat = $this->resolveChatParam($request->query('chat'));
         $chatLimit = $this->resolveChatLimit($request->query('chat_limit'));
         $status = $this->resolveStatusParam($request->query('status'));
+        $kedaluwarsa = $this->resolveKedaluwarsaParam($request->query('kedaluwarsa'));
 
         return Inertia::render('dashboard/admin/recap/periodic-recap/index', array_merge(
             $this->payloadWithMode($year, $months, $tampilan, $status),
-            $this->filterPayload($year, $months, $tampilan, $chat, $chatLimit, $status)
+            $this->filterPayload($year, $months, $tampilan, $chat, $chatLimit, $status, $kedaluwarsa)
         ));
     }
 
@@ -48,6 +49,7 @@ class PeriodicRecapController extends Controller
         $chat = $this->resolveChatParam($request->query('chat'));
         $chatLimit = $this->resolveChatLimit($request->query('chat_limit'));
         $status = $this->resolveStatusParam($request->query('status'));
+        $kedaluwarsa = $this->resolveKedaluwarsaParam($request->query('kedaluwarsa'));
         $withChat = ($chat !== '0');
 
         $chatMonths = [];
@@ -57,7 +59,7 @@ class PeriodicRecapController extends Controller
 
         $data = array_merge(
             $this->payloadWithMode($year, $months, $tampilan, $status),
-            $this->filterPayload($year, $months, $tampilan, $chat, $chatLimit, $status),
+            $this->filterPayload($year, $months, $tampilan, $chat, $chatLimit, $status, $kedaluwarsa),
             [
                 'withChat' => $withChat,
                 'chatTickets' => $withChat ? $this->getChatTickets($year, $chatMonths, $chatLimit, $status) : collect(),
@@ -76,6 +78,7 @@ class PeriodicRecapController extends Controller
         [$year, $months] = $this->resolveParams($request->query('year'), $request->query('months'));
         $tampilan = RekapReport::normalizeViewMode($request->query('tampilan'));
         $status = $this->resolveStatusParam($request->query('status'));
+        $kedaluwarsa = $this->resolveKedaluwarsaParam($request->query('kedaluwarsa'));
 
         $monthsStr = count($months) === 12 ? 'Full' : implode('-', $months);
         $periodeStr = $year.'-M'.$monthsStr.($tampilan === RekapReport::VIEW_MODE_RINGKAS ? '-ringkas' : '');
@@ -84,7 +87,7 @@ class PeriodicRecapController extends Controller
         return response()
             ->view('recap.periodik-excel', array_merge(
                 $this->payloadWithMode($year, $months, $tampilan, $status),
-                $this->filterPayload($year, $months, $tampilan, '0', 500, $status)
+                $this->filterPayload($year, $months, $tampilan, '0', 500, $status, $kedaluwarsa)
             ))
             ->header('Content-Type', 'application/vnd.ms-excel; charset=utf-8')
             ->header('Content-Disposition', 'attachment; filename="'.$filename.'"');
@@ -171,7 +174,7 @@ class PeriodicRecapController extends Controller
     /**
      * @param  list<int>  $months
      */
-    private function filterPayload(int $selectedYear, array $selectedMonths, string $tampilan, string $chat = '0', int $chatLimit = 500, string $status = 'all'): array
+    private function filterPayload(int $selectedYear, array $selectedMonths, string $tampilan, string $chat = '0', int $chatLimit = 500, string $status = 'all', string $kedaluwarsa = '1'): array
     {
         $years = RekapYears::get();
         $yearOptions = array_map(fn (string $y): array => [
@@ -197,6 +200,8 @@ class PeriodicRecapController extends Controller
             'chat' => $chat,
             'chat_limit' => (string) $chatLimit,
             'status' => $status,
+            'kedaluwarsa' => $kedaluwarsa,
+            'showExpired' => $kedaluwarsa === '1',
             'chat_limit_max' => (int) config('recap.chat_max', 2000),
             'chat_warning_threshold' => (int) config('recap.chat_warning_threshold', 500),
         ];
@@ -207,6 +212,11 @@ class PeriodicRecapController extends Controller
         $allowed = ['all', 'proses', 'selesai'];
 
         return is_string($statusInput) && in_array($statusInput, $allowed, true) ? $statusInput : 'all';
+    }
+
+    private function resolveKedaluwarsaParam(mixed $input): string
+    {
+        return ($input === '0' || $input === 0 || $input === false || $input === 'false') ? '0' : '1';
     }
 
     private function resolveChatParam(mixed $chatInput): string
@@ -301,16 +311,21 @@ class PeriodicRecapController extends Controller
     {
         $periods = array_map(fn (int $m): string => sprintf('%04d-%02d', $year, $m), $months);
         $counts = RekapReport::countsByChannelPerPeriod($periods, $status);
+        $expiredByChannel = RekapReport::expiredCountsByChannelForPeriods($periods, $status);
 
         $rows = Channel::with('children')
             ->whereNull('parent_id')
             ->orderBy('sort_order')
             ->get()
-            ->map(function (Channel $channel) use ($counts, $periods): array {
-                $row = $this->rowFor($channel, true, $periods, $counts);
+            ->map(function (Channel $channel) use ($counts, $expiredByChannel, $periods): array {
+                $row = $this->rowFor($channel, true, $periods, $counts, $expiredByChannel);
                 $row['children'] = $channel->children
-                    ->map(fn (Channel $child): array => $this->rowFor($child, false, $periods, $counts))
+                    ->map(fn (Channel $child): array => $this->rowFor($child, false, $periods, $counts, $expiredByChannel))
                     ->all();
+
+                if ($row['children'] !== []) {
+                    $row['kedaluwarsa'] = array_sum(array_column($row['children'], 'kedaluwarsa'));
+                }
 
                 return $row;
             })
@@ -318,6 +333,7 @@ class PeriodicRecapController extends Controller
 
         $totals = [];
         $totals['jumlah'] = 0;
+        $totals['kedaluwarsa'] = RekapReport::expiredTotalForPeriods($periods, $status);
         foreach ($periods as $period) {
             $totals[$period] = array_fill_keys(RekapReport::COLUMNS, 0);
         }
@@ -332,6 +348,7 @@ class PeriodicRecapController extends Controller
         return [
             'rows' => $rows,
             'totals' => $totals,
+            'expiredTotal' => $totals['kedaluwarsa'],
             'months' => array_map(fn (string $period): array => [
                 'key' => $period,
                 'label' => self::MONTH_NAMES[(int) substr($period, 5, 2)],
@@ -379,8 +396,9 @@ class PeriodicRecapController extends Controller
     /**
      * @param  list<string>  $periods
      * @param  array<int, array<string, array<string, int>>>  $counts
+     * @param  array<int, int>  $expiredByChannel
      */
-    private function rowFor(Channel $channel, bool $isParent, array $periods, array $counts): array
+    private function rowFor(Channel $channel, bool $isParent, array $periods, array $counts, array $expiredByChannel = []): array
     {
         $channelCounts = $counts[$channel->id] ?? [];
         $row = [
@@ -389,6 +407,7 @@ class PeriodicRecapController extends Controller
             'perPeriod' => [],
             'children' => [],
             'jumlah' => 0,
+            'kedaluwarsa' => (int) ($expiredByChannel[$channel->id] ?? 0),
         ];
 
         $jumlah = 0;

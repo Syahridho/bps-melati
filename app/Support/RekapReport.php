@@ -5,7 +5,9 @@ namespace App\Support;
 use App\Models\Channel;
 use App\Models\Setting;
 use App\Models\Ticket;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Helper bersama untuk rekap bulanan & semesteran: pemetaan klasifikasi ke
@@ -87,7 +89,9 @@ class RekapReport
         $summary = [];
 
         foreach ($totals as $key => $value) {
-            $summary[$key] = $key === 'jumlah' ? (int) $value : self::sumColumns(is_array($value) ? $value : []);
+            $summary[$key] = in_array($key, ['jumlah', 'kedaluwarsa'], true)
+                ? (int) $value
+                : self::sumColumns(is_array($value) ? $value : []);
         }
 
         return $summary;
@@ -96,7 +100,7 @@ class RekapReport
     /**
      * Terapkan filter status pada query tiket rekap.
      *
-     * @param  \Illuminate\Database\Eloquent\Builder  $query
+     * @param  Builder  $query
      */
     public static function applyStatusFilter($query, string $status): void
     {
@@ -153,6 +157,92 @@ class RekapReport
         }
 
         return $counts;
+    }
+
+    /**
+     * Hitung jumlah tiket yang PERNAH kedaluwarsa (dari `ticket_sla_breaches`)
+     * per kanal pada satu periode. Satu tiket dihitung satu kali, walaupun sudah
+     * dibalas kemudian atau mengalami beberapa pelanggaran.
+     *
+     * @return array<int, int>
+     */
+    public static function expiredCountsByChannel(string $period, string $status = 'all'): array
+    {
+        if (! Schema::hasTable('ticket_sla_breaches')) {
+            return [];
+        }
+
+        $query = Ticket::query()
+            ->selectRaw('channel_id, COUNT(*) as total')
+            ->where('period', $period)
+            ->whereExists(function ($sub): void {
+                $sub->selectRaw('1')
+                    ->from('ticket_sla_breaches')
+                    ->whereColumn('ticket_sla_breaches.ticket_id', 'tickets.id');
+            });
+
+        self::applyStatusFilter($query, $status);
+
+        return $query
+            ->groupBy('channel_id')
+            ->pluck('total', 'channel_id')
+            ->map(fn ($v): int => (int) $v)
+            ->all();
+    }
+
+    /**
+     * Hitung jumlah tiket yang PERNAH kedaluwarsa (dari `ticket_sla_breaches`)
+     * per kanal pada beberapa periode sekaligus. Satu tiket dihitung satu kali.
+     *
+     * @param  list<string>  $periods
+     * @return array<int, int>
+     */
+    public static function expiredCountsByChannelForPeriods(array $periods, string $status = 'all'): array
+    {
+        if ($periods === [] || ! Schema::hasTable('ticket_sla_breaches')) {
+            return [];
+        }
+
+        $query = Ticket::query()
+            ->selectRaw('channel_id, COUNT(*) as total')
+            ->whereIn('period', $periods)
+            ->whereExists(function ($sub): void {
+                $sub->selectRaw('1')
+                    ->from('ticket_sla_breaches')
+                    ->whereColumn('ticket_sla_breaches.ticket_id', 'tickets.id');
+            });
+
+        self::applyStatusFilter($query, $status);
+
+        return $query
+            ->groupBy('channel_id')
+            ->pluck('total', 'channel_id')
+            ->map(fn ($v): int => (int) $v)
+            ->all();
+    }
+
+    /**
+     * Total tiket yang PERNAH kedaluwarsa pada daftar periode (satu tiket dihitung sekali).
+     *
+     * @param  list<string>  $periods
+     */
+    public static function expiredTotalForPeriods(array $periods, string $status = 'all'): int
+    {
+        if ($periods === [] || ! Schema::hasTable('ticket_sla_breaches')) {
+            return 0;
+        }
+
+        $query = Ticket::query()
+            ->whereIn('period', $periods)
+            ->whereExists(function ($sub): void {
+                $sub->selectRaw('1')
+                    ->from('ticket_sla_breaches')
+                    ->whereColumn('ticket_sla_breaches.ticket_id', 'tickets.id');
+            });
+
+        self::applyStatusFilter($query, $status);
+
+        return (int) $query->count();
     }
 
     /**
@@ -279,6 +369,7 @@ class RekapReport
         $channelCounts = $counts[$channel->id] ?? [];
 
         $row = [
+            'channel_id' => $channel->id,
             'channel' => $channel->name,
             'isParent' => $isParent,
             'children' => [],

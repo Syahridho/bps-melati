@@ -16,6 +16,7 @@ export function CompletedReportsFilterTabs({ currentFilter, counts, onFilterChan
         { key: 'permintaan', label: 'Permintaan Info', count: counts.permintaan },
         { key: 'berkadar_pengawasan', label: 'Berkadar Pengawasan', count: counts.berkadar_pengawasan },
         { key: 'ditandai', label: 'Ditandai', count: counts.ditandai },
+        { key: 'kedaluwarsa', label: 'Kedaluwarsa', count: counts.kedaluwarsa ?? 0 },
     ];
 
     return (
@@ -44,7 +45,9 @@ export function CompletedReportsFilterTabs({ currentFilter, counts, onFilterChan
                                     'inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[10px] leading-none font-semibold whitespace-nowrap tabular-nums transition-colors',
                                     currentFilter === tab.key
                                         ? 'bg-primary-foreground/20 text-primary-foreground'
-                                        : 'bg-muted text-muted-foreground group-hover:text-foreground dark:bg-muted/80',
+                                        : tab.key === 'kedaluwarsa' && (tab.count ?? 0) > 0
+                                          ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'
+                                          : 'bg-muted text-muted-foreground group-hover:text-foreground dark:bg-muted/80',
                                 )}
                             >
                                 {countInfo.formatted}

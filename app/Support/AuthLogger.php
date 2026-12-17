@@ -5,7 +5,9 @@ namespace App\Support;
 use App\Models\AuthLog;
 use App\Models\User;
 use App\Services\AuditLogger;
+use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -47,6 +49,53 @@ final class AuthLogger
 
     public const TOKEN_REVOKED = 'token_revoked';
 
+    private static bool $suppressLoginListener = false;
+
+    private static ?int $failedRecordedRequestId = null;
+
+    /**
+     * Jalankan callback tanpa memicu pencatatan ganda pada listener event Login.
+     */
+    public static function withoutLoginEventListener(Closure $callback): mixed
+    {
+        $previous = self::$suppressLoginListener;
+        self::$suppressLoginListener = true;
+
+        try {
+            return $callback();
+        } finally {
+            self::$suppressLoginListener = $previous;
+        }
+    }
+
+    public static function isSuppressingLoginListener(): bool
+    {
+        return self::$suppressLoginListener;
+    }
+
+    public static function wasFailedRecordedFor(?Request $request): bool
+    {
+        if ($request === null) {
+            return false;
+        }
+
+        return self::$failedRecordedRequestId === spl_object_id($request);
+    }
+
+    /**
+     * HMAC-SHA256 dari session_id agar nilai asli tidak pernah tersimpan di database.
+     */
+    public static function hashSessionId(?string $sessionId): ?string
+    {
+        $sessionId = trim((string) $sessionId);
+
+        if ($sessionId === '') {
+            return null;
+        }
+
+        return hash_hmac('sha256', $sessionId, (string) config('app.key'));
+    }
+
     /**
      * Catat satu aksi autentikasi. Selalu "fire and forget".
      *
@@ -59,10 +108,31 @@ final class AuthLogger
         ?string $attemptedEmail = null,
         ?string $context = null,
         array $extra = [],
+        ?string $sessionId = null,
+        bool $immediate = false,
     ): void {
+        if ($event === self::LOGIN_FAILED && $request !== null) {
+            self::$failedRecordedRequestId = spl_object_id($request);
+        }
+
+        $resolvedSessionId = $sessionId;
+        if ($resolvedSessionId === null && $event === self::LOGIN_SUCCESS) {
+            if ($user !== null && filled($user->current_session_id)) {
+                $resolvedSessionId = (string) $user->current_session_id;
+            } elseif ($request !== null && $request->hasSession()) {
+                $resolvedSessionId = $request->session()->getId();
+            }
+        }
+
+        // Pastikan tidak ada kunci sensitif (password) yang pernah masuk ke meta.
+        unset($extra['password'], $extra['password_confirmation'], $extra['current_password']);
+
         $payload = [
             'user_id' => $user?->id,
+            'role' => $user?->role?->value,
             'event' => $event,
+            'session_id_hash' => self::hashSessionId($resolvedSessionId),
+            'logged_in_at' => $event === self::LOGIN_SUCCESS ? now() : null,
             'email_hash' => $attemptedEmail !== null ? self::hashEmail($attemptedEmail) : null,
             'email_masked' => $attemptedEmail !== null ? self::maskEmail($attemptedEmail) : null,
             'ip_address' => ClientIpResolver::resolve($request),
@@ -75,6 +145,13 @@ final class AuthLogger
         // ikut karena closure afterResponse diserialisasi oleh queue.
         $auditAttributes = self::auditAttributes($event, $user, $request, $payload);
 
+        if ($immediate || app()->runningInConsole()) {
+            self::write($payload);
+            AuditLogger::write($auditAttributes);
+
+            return;
+        }
+
         try {
             // Ditunda sampai response terkirim: audit log tidak menambah latensi
             // login, dan tidak bisa ikut ter-rollback oleh transaksi yang gagal.
@@ -86,6 +163,56 @@ final class AuthLogger
             // Tidak ada handler antrean pun? tetap jangan menggagalkan login.
             self::write($payload);
             AuditLogger::write($auditAttributes);
+        }
+    }
+
+    /**
+     * Tandai baris `login_success` yang masih terbuka sebagai selesai (logout / expired).
+     * Idempotent: hanya memperbarui baris yang `logged_out_at`-nya masih NULL.
+     */
+    public static function markSessionEnded(
+        ?User $user,
+        ?string $sessionId = null,
+        string $reason = 'logout',
+        ?Carbon $endedAt = null,
+    ): void {
+        if ($user === null) {
+            return;
+        }
+
+        $endedAt ??= now();
+        $sessionHash = self::hashSessionId($sessionId);
+
+        try {
+            $query = AuthLog::query()
+                ->where('user_id', $user->id)
+                ->where('event', self::LOGIN_SUCCESS)
+                ->whereNull('logged_out_at');
+
+            if ($sessionHash !== null) {
+                $updated = (clone $query)
+                    ->where('session_id_hash', $sessionHash)
+                    ->update([
+                        'logged_out_at' => $endedAt,
+                        'logout_reason' => $reason,
+                        'updated_at' => now(),
+                    ]);
+
+                if ($updated > 0) {
+                    return;
+                }
+            }
+
+            // Fallback bila session_id tidak tersedia: tutup sesi login terbaru milik user.
+            $latest = $query->latest('id')->first();
+            if ($latest !== null) {
+                $latest->forceFill([
+                    'logged_out_at' => $endedAt,
+                    'logout_reason' => $reason,
+                ])->saveQuietly();
+            }
+        } catch (Throwable $e) {
+            report($e);
         }
     }
 

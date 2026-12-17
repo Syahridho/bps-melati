@@ -4,7 +4,7 @@ import { type ChannelGroup } from '@/types/welcome';
 
 export type Classification = 'pengaduan' | 'aspirasi' | 'permintaan_informasi';
 export type Status = 'respon_awal' | 'respon_substantif' | 'selesai';
-export type FilterTab = 'semua' | 'pengaduan' | 'aspirasi' | 'permintaan' | 'berkadar_pengawasan' | 'ditandai';
+export type FilterTab = 'semua' | 'pengaduan' | 'aspirasi' | 'permintaan' | 'berkadar_pengawasan' | 'ditandai' | 'kedaluwarsa';
 export type ClosedReason = 'reporter' | 'staff' | 'auto_close';
 
 export interface Attachment {
@@ -38,6 +38,15 @@ export interface TicketItem {
     content: string;
     status: Status;
     is_pengawasan?: boolean;
+    closed_reason?: ClosedReason | null;
+    is_expired?: boolean;
+    has_ever_expired?: boolean;
+    expired_at?: string | null;
+    sla_waiting_for?: 'reporter' | 'operator' | null;
+    sla_waiting_label?: string | null;
+    sla_deadline_at?: string | null;
+    sla_remaining_seconds?: number | null;
+    sla_remaining_label?: string | null;
     is_flagged?: boolean;
     flagged_at?: string | null;
     flagged_by_name?: string | null;
@@ -74,6 +83,7 @@ export interface CompletedReportsProps extends SharedData {
         permintaan: number;
         berkadar_pengawasan: number;
         ditandai: number;
+        kedaluwarsa?: number;
     };
 }
 

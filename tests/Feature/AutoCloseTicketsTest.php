@@ -339,7 +339,18 @@ test('deadline auto close dihitung di server dan null bila fitur nonaktif', func
 
     expect($deadline?->toIso8601String())->toBe(Carbon::parse('2026-10-11 09:00:00')->toIso8601String());
 
+    // Perubahan pengaturan ke 0 tidak mengubah tenggat tiket yang sudah dibalas sebelumnya,
+    // tetapi berlaku untuk balasan petugas berikutnya.
     Setting::set('auto_close_pengaduan_days', '0');
+    expect(AutoCloseTickets::deadlineFor($ticket->fresh())?->toIso8601String())
+        ->toBe(Carbon::parse('2026-10-11 09:00:00')->toIso8601String());
+
+    $ticket->responses()->create([
+        'user_id' => $this->admin->id,
+        'type' => 'respon_substantif',
+        'message' => 'Balasan baru saat batas 0.',
+        'sent_at' => Carbon::parse('2026-10-11 09:30:00'),
+    ]);
     expect(AutoCloseTickets::deadlineFor($ticket->fresh()))->toBeNull();
 
     Carbon::setTestNow();

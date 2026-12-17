@@ -32,12 +32,12 @@
 <body>
     @php
         $classificationColumns = ['pengaduan_pst', 'pengaduan_lainnya', 'aspirasi', 'permintaan_informasi'];
-
+        $showExpired = isset($showExpired) ? (bool) $showExpired : (($kedaluwarsa ?? '1') !== '0');
         $ringkas = ($tampilan ?? 'detail') === 'ringkas';
         $tableRows = $ringkas ? ($ringkasRows ?? $rows) : $rows;
         $tableTotals = $ringkas ? ($ringkasTotals ?? $totals) : $totals;
         $columnsPerMonth = $ringkas ? 1 : 4;
-        $totalCols = count($months) * $columnsPerMonth + 2;
+        $totalCols = count($months) * $columnsPerMonth + ($showExpired ? 3 : 2);
     @endphp
     <table>
         <tr>
@@ -58,6 +58,9 @@
                 <th @if(! $ringkas) colspan="4" @endif class="header">{{ $month['label'] }}</th>
             @endforeach
             <th @if(! $ringkas) rowspan="2" @endif class="header">Jumlah</th>
+            @if ($showExpired)
+                <th @if(! $ringkas) rowspan="2" @endif class="header">Kedaluwarsa</th>
+            @endif
         </tr>
         @unless($ringkas)
             <tr>
@@ -85,6 +88,9 @@
                         @endif
                     @endforeach
                     <td class="angka"></td>
+                    @if ($showExpired)
+                        <td class="angka"></td>
+                    @endif
                 @else
                     @foreach ($months as $month)
                         @if ($ringkas)
@@ -96,6 +102,9 @@
                         @endif
                     @endforeach
                     <td class="angka">{{ $row['jumlah'] }}</td>
+                    @if ($showExpired)
+                        <td class="angka">{{ $row['kedaluwarsa'] ?? 0 }}</td>
+                    @endif
                 @endif
             </tr>
             @foreach ($row['children'] as $child)
@@ -111,6 +120,9 @@
                         @endif
                     @endforeach
                     <td class="angka">{{ $child['jumlah'] }}</td>
+                    @if ($showExpired)
+                        <td class="angka">{{ $child['kedaluwarsa'] ?? 0 }}</td>
+                    @endif
                 </tr>
             @endforeach
         @empty
@@ -131,6 +143,9 @@
                 @endif
             @endforeach
             <td class="angka header">{{ $tableTotals['jumlah'] }}</td>
+            @if ($showExpired)
+                <td class="angka header">{{ $tableTotals['kedaluwarsa'] ?? ($expiredTotal ?? 0) }}</td>
+            @endif
         </tr>
 
         @if(! empty($penandaTangan['nama']))

@@ -68,10 +68,12 @@ class EnsureSingleSession
         if ($recorded === $sessionId && $user->isIdleBeyondTimeout()) {
             // Dicatat sebelum invalidate() supaya IP & user agent request masih
             // terbaca (tidak ada transaksi yang bisa me-rollback baris ini).
+            AuthLogger::markSessionEnded($user, $sessionId, 'expired');
+
             AuthLogger::record(AuthLogger::SESSION_EXPIRED, $request, $user, null, 'web', [
                 'inactivity_minutes' => (int) config('session_policy.inactivity_timeout_minutes', 120),
                 'last_active_at' => $user->last_activity_at?->toIso8601String(),
-            ]);
+            ], sessionId: $sessionId);
 
             $this->terminateLocalSession($request, 'expired');
 

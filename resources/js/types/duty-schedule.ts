@@ -111,6 +111,39 @@ export interface HolidayItem {
     type_label: string;
 }
 
+export interface AuthLoginLogUserOption {
+    id: number;
+    name: string;
+    role: string;
+    role_label: string;
+}
+
+export interface AuthLoginLogRow {
+    id: number;
+    user_id: number | null;
+    name: string;
+    role: string | null;
+    role_label: string;
+    date_wib: string;
+    login_time_wib: string;
+    logged_in_at: string | null;
+    logged_in_at_wib: string;
+    logged_out_at: string | null;
+    logout_display: string;
+    logout_state: 'logged_out' | 'active' | 'expired' | 'none';
+    is_on_duty: boolean | null;
+    duty_status_label: string;
+    late_minutes: number | null;
+    is_late: boolean;
+    lateness_label: string;
+    ip_address: string;
+    device: string;
+    status: 'success' | 'failed';
+    status_label: string;
+    event: string;
+    reason: string | null;
+}
+
 export interface LoginLogItem {
     id: number;
     user_id: number;
@@ -149,7 +182,9 @@ export interface DutyScheduleAdminProps extends SharedData {
     holidays: HolidayItem[];
     holidayYear: number;
     loginLogs: LoginLogItem[];
-    logDate: string;
+    logMonth?: string;
+    currentMonth?: string;
+    allUsers?: AuthLoginLogUserOption[];
     today: TodayDuty | null;
     todayDate: string;
     leaveTypes: Record<string, string>;

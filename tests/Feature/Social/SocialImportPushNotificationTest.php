@@ -1,8 +1,10 @@
 <?php
 
 use App\Enums\AssignmentMode;
+use App\Enums\DutyStatus;
 use App\Enums\UserRole;
 use App\Models\Channel;
+use App\Models\DutySchedule;
 use App\Models\Setting;
 use App\Models\Ticket;
 use App\Models\User;
@@ -82,6 +84,13 @@ test('social import respects round robin PIC recipient rule', function () {
     $admin = User::factory()->create(['role' => UserRole::Admin, 'is_active' => true]);
     $op1 = User::factory()->create(['role' => UserRole::Operator, 'is_active' => true, 'is_available' => true]);
     $op2 = User::factory()->create(['role' => UserRole::Operator, 'is_active' => true, 'is_available' => true]);
+    DutySchedule::withoutLockGuard(function () use ($op1): void {
+        DutySchedule::create([
+            'date' => now()->timezone('Asia/Jakarta')->toDateString(),
+            'user_id' => $op1->id,
+            'status' => DutyStatus::Active,
+        ]);
+    });
 
     $channel = Channel::create([
         'name' => 'YouTube',

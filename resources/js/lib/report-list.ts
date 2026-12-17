@@ -13,9 +13,28 @@ interface ActiveFilterActions {
     clearDate: () => void;
 }
 
+const TAB_LABELS: Record<string, string> = {
+    kedaluwarsa: 'Kedaluwarsa',
+    belum_dibaca: 'Belum Dibaca',
+    pengaduan: 'Pengaduan',
+    aspirasi: 'Aspirasi',
+    permintaan: 'Permintaan Info',
+    respon_awal: 'Respon Awal',
+    respon_substantif: 'Respon Substantif',
+    berkadar_pengawasan: 'Berkadar Pengawasan',
+    ditandai: 'Ditandai',
+    internal_unsent: 'Internal Belum Terkirim',
+    tanpa_pic_kosong: 'Tanpa PIC',
+    tanpa_pic: 'PIC Tidak Aktif',
+};
+
 export function buildActiveFilters(filters: ReportFilters, actions: ActiveFilterActions): ActiveFilterItem[] {
     const items: (ActiveFilterItem | false | null | undefined | '')[] = [
-        filters.filter !== 'semua' && { key: 'tab', label: `Tab: ${filters.filter}`, onRemove: actions.clearTab },
+        filters.filter !== 'semua' && {
+            key: 'tab',
+            label: `Tab: ${TAB_LABELS[filters.filter] ?? filters.filter}`,
+            onRemove: actions.clearTab,
+        },
         filters.search && { key: 'search', label: `Pencarian: "${filters.search}"`, onRemove: actions.clearSearch },
         filters.from &&
             filters.from !== 'semua' && { key: 'date', label: `Tanggal: ${filters.from} s.d. ${filters.to}`, onRemove: actions.clearDate },

@@ -1,11 +1,9 @@
 <?php
 
-use App\Enums\DutyStatus;
-use App\Enums\LeaveType;
 use App\Models\DutySchedule;
 use App\Models\Holiday;
-use App\Models\LeaveRequest;
 use App\Models\User;
+use App\Models\UserOffDay;
 use App\Services\DutyScheduleService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -60,8 +58,12 @@ test('holiday cannot be scheduled', function () {
     $this->assertDatabaseCount('duty_schedules', 0);
 });
 
-test('operator with approved leave cannot be scheduled', function () {
-    LeaveRequest::factory()->forOperator($this->operator)->approved()->between('2026-12-08', '2026-12-09')->create();
+test('operator marked Off Duty cannot be scheduled On Duty via assign until restored', function () {
+    UserOffDay::create([
+        'user_id' => $this->operator->id,
+        'date' => '2026-12-08',
+        'created_by' => $this->admin->id,
+    ]);
 
     $this->actingAs($this->admin)->post(route('dashboard.admin.duty-schedules.assign'), [
         'date' => '2026-12-08',
@@ -69,23 +71,12 @@ test('operator with approved leave cannot be scheduled', function () {
     ])->assertSessionHasErrors('user_id');
 
     $this->assertDatabaseCount('duty_schedules', 0);
-});
 
-test('pending leave only warns and can be scheduled after confirmation', function () {
-    LeaveRequest::factory()->forOperator($this->operator)->between('2026-12-08', '2026-12-08')->create([
-        'type' => LeaveType::Izin,
-    ]);
-
-    $this->actingAs($this->admin)->post(route('dashboard.admin.duty-schedules.assign'), [
+    // Kembalikan ke On Duty lewat endpoint set-on-duty.
+    $this->actingAs($this->admin)->postJson(route('dashboard.admin.duty-schedules.set-on-duty'), [
         'date' => '2026-12-08',
         'user_id' => $this->operator->id,
-    ])->assertSessionHasErrors('confirm_pending');
-
-    $this->actingAs($this->admin)->post(route('dashboard.admin.duty-schedules.assign'), [
-        'date' => '2026-12-08',
-        'user_id' => $this->operator->id,
-        'confirm_pending' => true,
-    ])->assertSessionHasNoErrors();
+    ])->assertOk();
 
     $this->assertDatabaseHas('duty_schedules', ['user_id' => $this->operator->id]);
 });
@@ -192,14 +183,16 @@ test('week navigation can move backwards and across month and year boundaries', 
             ->where('week.week_end', '2027-01-03'));
 });
 
-test('a conflict is marked without deleting the schedule when leave is approved', function () {
+test('set Off Duty removes future On Duty schedule cleanly', function () {
     $schedule = DutySchedule::factory()->forOperator($this->operator)->onDate('2026-12-08')->create();
-    $leave = LeaveRequest::factory()->forOperator($this->operator)->between('2026-12-08', '2026-12-09')->create();
 
     $this->actingAs($this->admin)
-        ->patch(route('dashboard.admin.leave-requests.approve', $leave))
-        ->assertRedirect();
+        ->postJson(route('dashboard.admin.duty-schedules.off-days.store'), [
+            'user_id' => $this->operator->id,
+            'date' => '2026-12-08',
+        ])
+        ->assertCreated();
 
-    expect($schedule->fresh()->status)->toBe(DutyStatus::Conflict);
-    $this->assertDatabaseHas('duty_schedules', ['id' => $schedule->id]);
+    $this->assertDatabaseMissing('duty_schedules', ['id' => $schedule->id]);
+    $this->assertDatabaseHas('user_off_days', ['user_id' => $this->operator->id]);
 });

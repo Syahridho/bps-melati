@@ -1,3 +1,4 @@
+import { RekapExpiredSelect } from '@/components/molecules/recap-expired-select';
 import { RekapPeriodFilter } from '@/components/molecules/recap-period-filter';
 import { RekapStatusSelect } from '@/components/molecules/recap-status-select';
 import { RekapPrintActions } from '@/components/organisms/recap/recap-print-actions';
@@ -6,10 +7,22 @@ import { useRekapFilters } from '@/hooks/use-rekap-filters';
 import AdminPage from '@/layouts/dashboard/page';
 import { MonthlyRecapProps } from '@/types/recap';
 
-export default function MonthlyRecapView({ rows, totals, year, month, status = 'all', years, months, periodLabel }: MonthlyRecapProps) {
+export default function MonthlyRecapView({
+    rows,
+    totals,
+    year,
+    month,
+    status = 'all',
+    kedaluwarsa = '1',
+    years,
+    months,
+    periodLabel,
+}: MonthlyRecapProps) {
+    const showExpired = kedaluwarsa !== '0';
+
     const { rolePrefix, printUrl, excelUrl, exportOpen, setExportOpen, handleParamChange, handlePrint } = useRekapFilters({
         routeKey: 'monthly-recap',
-        queryParams: { year, month, status },
+        queryParams: { year, month, status, kedaluwarsa },
         exportPrefix: 'Rekap-Bulanan',
         exportPeriode: periodLabel.replace(/\s+/g, '-'),
     });
@@ -40,6 +53,8 @@ export default function MonthlyRecapView({ rows, totals, year, month, status = '
 
                         <RekapStatusSelect value={status} onValueChange={(val) => handleParamChange('status', val)} />
 
+                        <RekapExpiredSelect value={kedaluwarsa} onValueChange={(val) => handleParamChange('kedaluwarsa', val)} />
+
                         <RekapPrintActions
                             excelUrl={excelUrl}
                             printUrl={printUrl}
@@ -52,7 +67,7 @@ export default function MonthlyRecapView({ rows, totals, year, month, status = '
                     </div>
                 </div>
 
-                <RekapTable rows={rows} totals={totals} periodLabel={periodLabel} />
+                <RekapTable rows={rows} totals={totals} periodLabel={periodLabel} showExpired={showExpired} />
             </div>
         </AdminPage>
     );

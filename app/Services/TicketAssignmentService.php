@@ -302,8 +302,20 @@ class TicketAssignmentService
      */
     private function assignRoundRobinLocked(Ticket $ticket, ?string $note = null): ?int
     {
+        $onDutyIds = app(AttendanceService::class)->effectiveOnDutyUserIdsForDate(now());
+
+        if ($onDutyIds === []) {
+            Log::warning('Tidak ada operator On Duty hari ini untuk giliran Round Robin.', [
+                'ticket_id' => $ticket->id,
+                'ticket_number' => $ticket->ticket_number,
+            ]);
+
+            return null;
+        }
+
         $operatorIds = User::query()
             ->assignable()
+            ->whereIn('id', $onDutyIds)
             ->pluck('id')
             ->map(fn (int|string $id): int => (int) $id)
             ->all();

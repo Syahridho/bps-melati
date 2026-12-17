@@ -8,6 +8,7 @@ interface RekapPeriodMatrixTableProps {
     totals: RekapMatrixTotals;
     periods: RekapMatrixPeriodColumn[];
     viewMode?: RekapViewMode;
+    showExpired?: boolean;
     wrapperClassName?: string;
     tableClassName?: string;
     emptyCellClassName?: string;
@@ -20,13 +21,14 @@ export function RekapPeriodMatrixTable({
     periods,
     periodLabel,
     viewMode = REKAP_VIEW_MODE_DEFAULT,
+    showExpired = true,
     wrapperClassName = 'overflow-x-auto rounded-md border bg-card',
     tableClassName = 'w-full border-collapse text-sm',
     emptyCellClassName = 'text-muted-foreground h-24 text-center',
 }: RekapPeriodMatrixTableProps) {
     const ringkas = viewMode === REKAP_VIEW_MODE_RINGKAS;
     const columnCount = ringkas ? 1 : REKAP_MATRIX_COLUMNS.length;
-    const totalColumns = periods.length * columnCount + 2;
+    const totalColumns = periods.length * columnCount + (showExpired ? 3 : 2);
     return (
         <div className="bg-card overflow-hidden rounded-md border">
             <div className={wrapperClassName}>
@@ -66,10 +68,21 @@ export function RekapPeriodMatrixTable({
                             ))}
                             <TableHead
                                 rowSpan={ringkas ? undefined : 2}
-                                className="bg-muted text-foreground border-b py-2 text-center text-sm font-medium"
+                                className={cn(
+                                    'bg-muted text-foreground border-b py-2 text-center text-sm font-medium',
+                                    showExpired && 'border-r',
+                                )}
                             >
                                 Jumlah
                             </TableHead>
+                            {showExpired && (
+                                <TableHead
+                                    rowSpan={ringkas ? undefined : 2}
+                                    className="bg-muted border-b py-2 text-center text-sm font-medium whitespace-nowrap text-rose-700 dark:text-rose-300"
+                                >
+                                    Kedaluwarsa
+                                </TableHead>
+                            )}
                         </TableRow>
                         {!ringkas && (
                             <TableRow className="hover:bg-transparent">
@@ -93,13 +106,20 @@ export function RekapPeriodMatrixTable({
                     <TableBody>
                         {rows.length === 0 ? (
                             <TableRow>
-                                <TableCell colSpan={periods.length * columnCount + 2} className={emptyCellClassName}>
+                                <TableCell colSpan={totalColumns} className={emptyCellClassName}>
                                     Belum ada data untuk periode ini.
                                 </TableCell>
                             </TableRow>
                         ) : (
                             rows.map((row) => (
-                                <RekapMatrixRowFragment key={row.channel} row={row} periods={periods} columnCount={columnCount} ringkas={ringkas} />
+                                <RekapMatrixRowFragment
+                                    key={row.channel}
+                                    row={row}
+                                    periods={periods}
+                                    columnCount={columnCount}
+                                    ringkas={ringkas}
+                                    showExpired={showExpired}
+                                />
                             ))
                         )}
                     </TableBody>
@@ -131,9 +151,19 @@ export function RekapPeriodMatrixTable({
                                     ))
                                 ),
                             )}
-                            <TableCell className="h-9 py-1.5 text-center text-sm font-medium whitespace-nowrap tabular-nums">
+                            <TableCell
+                                className={cn(
+                                    'h-9 py-1.5 text-center text-sm font-medium whitespace-nowrap tabular-nums',
+                                    showExpired && 'border-r',
+                                )}
+                            >
                                 {totals.jumlah}
                             </TableCell>
+                            {showExpired && (
+                                <TableCell className="h-9 py-1.5 text-center text-sm font-medium whitespace-nowrap text-rose-700 tabular-nums dark:text-rose-300">
+                                    {totals.kedaluwarsa ?? 0}
+                                </TableCell>
+                            )}
                         </TableRow>
                     </TableFooter>
                 </Table>
@@ -147,14 +177,16 @@ function RekapMatrixRowFragment({
     periods,
     columnCount,
     ringkas,
+    showExpired,
 }: {
     row: RekapMatrixRow;
     periods: RekapMatrixPeriodColumn[];
     columnCount: number;
     ringkas: boolean;
+    showExpired: boolean;
 }) {
     const hasChildren = row.children && row.children.length > 0;
-    const rightColSpan = periods.length * columnCount + 1;
+    const rightColSpan = periods.length * columnCount + (showExpired ? 2 : 1);
 
     return (
         <>
@@ -194,7 +226,19 @@ function RekapMatrixRowFragment({
                                 ))
                             ),
                         )}
-                        <TableCell className="h-9 py-1.5 text-center text-sm font-medium whitespace-nowrap tabular-nums">{row.jumlah}</TableCell>
+                        <TableCell
+                            className={cn(
+                                'h-9 py-1.5 text-center text-sm font-medium whitespace-nowrap tabular-nums',
+                                showExpired && 'border-r',
+                            )}
+                        >
+                            {row.jumlah}
+                        </TableCell>
+                        {showExpired && (
+                            <TableCell className="h-9 py-1.5 text-center text-sm whitespace-nowrap tabular-nums">
+                                {row.kedaluwarsa ?? 0}
+                            </TableCell>
+                        )}
                     </>
                 )}
             </TableRow>
@@ -227,7 +271,19 @@ function RekapMatrixRowFragment({
                                 ))
                             ),
                         )}
-                        <TableCell className="h-9 py-1.5 text-center text-sm font-medium whitespace-nowrap tabular-nums">{child.jumlah}</TableCell>
+                        <TableCell
+                            className={cn(
+                                'h-9 py-1.5 text-center text-sm font-medium whitespace-nowrap tabular-nums',
+                                showExpired && 'border-r',
+                            )}
+                        >
+                            {child.jumlah}
+                        </TableCell>
+                        {showExpired && (
+                            <TableCell className="h-9 py-1.5 text-center text-sm whitespace-nowrap tabular-nums">
+                                {child.kedaluwarsa ?? 0}
+                            </TableCell>
+                        )}
                     </TableRow>
                 ))}
         </>

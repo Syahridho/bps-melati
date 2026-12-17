@@ -138,6 +138,13 @@ export interface TicketDetailData {
     has_been_completed?: boolean;
     status_histories?: TicketStatusHistoryItem[];
     closed_reason?: string | null;
+    is_expired?: boolean;
+    expired_at?: string | null;
+    sla_waiting_for?: 'reporter' | 'operator' | null;
+    sla_waiting_label?: string | null;
+    sla_deadline_at?: string | null;
+    sla_remaining_seconds?: number | null;
+    sla_remaining_label?: string | null;
     rating?: number | null;
     rating_source?: 'reporter' | 'auto' | null;
     rating_comment?: string | null;

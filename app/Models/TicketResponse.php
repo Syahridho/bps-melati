@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Actions\AutoCloseTickets;
 use App\Enums\EmailStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -112,18 +113,80 @@ class TicketResponse extends Model
 
     protected static function booted(): void
     {
-        // Setiap balasan petugas menggeser titik awal hitungan auto close.
-        // Dipusatkan di model agar semua jalur (web, API, Input Data, Import)
-        // konsisten tanpa perlu menambahkannya di tiap service.
+        // Alur SLA 2 arah:
+        //  1. Balasan publik operator -> mulai hitung mundur "menunggu pelapor"
+        //     (`sla_waiting_for = reporter`), aktifkan kembali tiket bila sebelumnya
+        //     Kedaluwarsa (`is_expired = false`), dan isi `responded_at` pada catatan
+        //     keterlambatan tanpa menghapus riwayatnya.
+        //  2. Balasan pelapor (setelah pernah dibalas petugas) -> mulai hitung mundur
+        //     "menunggu operator" (`sla_waiting_for = operator`). Pesan susulan dari
+        //     pelapor saat sudah menunggu operator TIDAK mengulang hitungan.
         static::created(function (self $response): void {
-            if ($response->user_id === null || $response->is_system) {
+            if ($response->is_system) {
                 return;
             }
+
+            if ($response->user_id !== null) {
+                if ((bool) $response->is_internal) {
+                    return;
+                }
+
+                $respondedAt = $response->sent_at ?? $response->created_at ?? now();
+                $ticket = Ticket::query()->find($response->ticket_id);
+                $deadline = $ticket !== null
+                    ? AutoCloseTickets::computeDeadlineFor($ticket, $respondedAt)
+                    : null;
+
+                Ticket::query()
+                    ->whereKey($response->ticket_id)
+                    ->update([
+                        'last_staff_response_at' => $respondedAt,
+                        'sla_deadline_at' => $deadline,
+                        'sla_waiting_for' => $deadline !== null ? AutoCloseTickets::WAITING_FOR_REPORTER : null,
+                        'is_expired' => false,
+                        'expired_at' => null,
+                    ]);
+
+                // Tutup catatan keterlambatan aktif tanpa menghapus riwayatnya.
+                TicketSlaBreach::query()
+                    ->where('ticket_id', $response->ticket_id)
+                    ->whereNull('responded_at')
+                    ->update([
+                        'responded_at' => $respondedAt,
+                        'responded_by' => $response->user_id,
+                    ]);
+
+                return;
+            }
+
+            // Balasan dari pelapor (bukan echo akun resmi).
+            if ((bool) $response->is_echo) {
+                return;
+            }
+
+            $ticket = Ticket::query()->find($response->ticket_id);
+            if ($ticket === null) {
+                return;
+            }
+
+            // Laporan baru yang belum pernah dibalas petugas: hitung mundur belum berjalan.
+            if ($ticket->last_staff_response_at === null && $ticket->status === 'baru') {
+                return;
+            }
+
+            // Pesan susulan dari pelapor saat sudah menunggu operator tidak mengulang hitungan.
+            if ($ticket->sla_waiting_for === AutoCloseTickets::WAITING_FOR_OPERATOR) {
+                return;
+            }
+
+            $repliedAt = $response->sent_at ?? $response->created_at ?? now();
+            $deadline = AutoCloseTickets::computeDeadlineFor($ticket, $repliedAt);
 
             Ticket::query()
                 ->whereKey($response->ticket_id)
                 ->update([
-                    'last_staff_response_at' => $response->sent_at ?? $response->created_at ?? now(),
+                    'sla_deadline_at' => $deadline,
+                    'sla_waiting_for' => $deadline !== null ? AutoCloseTickets::WAITING_FOR_OPERATOR : null,
                 ]);
         });
     }

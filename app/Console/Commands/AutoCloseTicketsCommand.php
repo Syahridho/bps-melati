@@ -69,35 +69,46 @@ class AutoCloseTicketsCommand extends Command
 
         $this->newLine();
 
-        if ($result->candidates === []) {
-            $this->info('Tidak ada tiket yang perlu ditutup otomatis.');
+        if ($result->candidates === [] && $result->expiredCandidates === []) {
+            $this->info('Tidak ada tiket yang perlu ditutup otomatis atau ditandai kedaluwarsa.');
 
             return Command::SUCCESS;
         }
 
         if ($dryRun) {
-            $this->comment('DRY RUN — kandidat yang AKAN ditutup:');
+            if ($result->candidates !== []) {
+                $this->comment('DRY RUN — kandidat auto close (menunggu pelapor):');
+                foreach ($result->candidates as $candidate) {
+                    $this->line('  - '.$candidate);
+                }
+            }
 
-            foreach ($result->candidates as $candidate) {
-                $this->line('  - '.$candidate);
+            if ($result->expiredCandidates !== []) {
+                $this->comment('DRY RUN — kandidat kedaluwarsa (menunggu operator):');
+                foreach ($result->expiredCandidates as $candidate) {
+                    $this->line('  - '.$candidate);
+                }
             }
 
             $this->newLine();
-            $this->info(sprintf('%d tiket akan ditutup (tidak ada data yang diubah).', $result->total()));
+            $this->info(sprintf(
+                '%d tiket akan ditutup otomatis, %d tiket akan ditandai kedaluwarsa (tidak ada data yang diubah).',
+                $result->total(),
+                count($result->expiredCandidates),
+            ));
 
             return Command::SUCCESS;
         }
 
-        if ($result->closed === []) {
-            $this->info(sprintf('%d kandidat ditemukan tetapi tidak ada yang berhasil ditutup.', $result->total()));
-
-            return Command::SUCCESS;
+        if ($result->closed !== []) {
+            $this->info(sprintf('Berhasil menutup %d tiket secara otomatis (menunggu pelapor).', $result->closedCount()));
+            InboxChanged::dispatch('auto_closed', $result->closed, $result->closedCount());
         }
 
-        $this->info(sprintf('Berhasil menutup %d tiket secara otomatis.', $result->closedCount()));
-
-        // Satu event untuk seluruh batch supaya halaman inbox tidak dibanjiri.
-        InboxChanged::dispatch('auto_closed', $result->closed, $result->closedCount());
+        if ($result->expired !== []) {
+            $this->info(sprintf('Berhasil menandai %d tiket sebagai Kedaluwarsa (menunggu operator).', $result->expiredCount()));
+            InboxChanged::dispatch('sla_expired', $result->expired, $result->expiredCount());
+        }
 
         return Command::SUCCESS;
     }

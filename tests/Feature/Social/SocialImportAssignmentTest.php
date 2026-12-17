@@ -1,9 +1,11 @@
 <?php
 
 use App\Enums\AssignmentMode;
+use App\Enums\DutyStatus;
 use App\Enums\UserRole;
 use App\Events\LaporanChanged;
 use App\Models\Channel;
+use App\Models\DutySchedule;
 use App\Models\Setting;
 use App\Models\Ticket;
 use App\Models\TicketAssignmentLog;
@@ -114,6 +116,14 @@ test('import sosmed pada mode Round Robin membagi PIC secara adil, melewatkan us
     $op1 = User::factory()->create(['role' => UserRole::Operator, 'is_active' => true, 'is_available' => true]);
     $op2 = User::factory()->create(['role' => UserRole::Operator, 'is_active' => true, 'is_available' => true]);
 
+    DutySchedule::withoutLockGuard(function () use ($op1): void {
+        DutySchedule::create([
+            'date' => now()->timezone('Asia/Jakarta')->toDateString(),
+            'user_id' => $op1->id,
+            'status' => DutyStatus::Active,
+        ]);
+    });
+
     $channel = socialTestChannel('youtube');
 
     Event::fake([LaporanChanged::class]);
@@ -130,11 +140,12 @@ test('import sosmed pada mode Round Robin membagi PIC secara adil, melewatkan us
     expect($tickets)->toHaveCount(5);
 
     $assignedIds = $tickets->pluck('assigned_to')->all();
-    expect($assignedIds)->toBe([$op1->id, $op2->id, $op1->id, $op2->id, $op1->id])
+    expect($assignedIds)->toBe([$op1->id, $op1->id, $op1->id, $op1->id, $op1->id])
         ->and($assignedIds)->not->toContain($admin->id)
         ->and($assignedIds)->not->toContain($operatorTim->id)
         ->and($assignedIds)->not->toContain($inactiveOp->id)
-        ->and($assignedIds)->not->toContain($unavailableOp->id);
+        ->and($assignedIds)->not->toContain($unavailableOp->id)
+        ->and($assignedIds)->not->toContain($op2->id);
 
     expect((int) Setting::get(TicketAssignmentService::SETTING_RR_LAST_USER))->toBe($op1->id);
 
@@ -155,7 +166,7 @@ test('import sosmed pada mode Round Robin tanpa operator valid tidak error, teta
 
     Log::shouldReceive('warning')
         ->once()
-        ->withArgs(fn (string $message) => str_contains($message, 'Tidak ada operator valid untuk giliran Round Robin'));
+        ->withArgs(fn (string $message) => str_contains($message, 'Tidak ada operator On Duty hari ini untuk giliran Round Robin'));
     Log::shouldReceive('info')->zeroOrMoreTimes();
     Log::shouldReceive('error')->zeroOrMoreTimes();
 
@@ -176,6 +187,13 @@ test('import ulang komentar yang sama bersifat idempoten dan tidak menggeser cou
 
     $op1 = User::factory()->create(['role' => UserRole::Operator, 'is_active' => true, 'is_available' => true]);
     $op2 = User::factory()->create(['role' => UserRole::Operator, 'is_active' => true, 'is_available' => true]);
+    DutySchedule::withoutLockGuard(function () use ($op1): void {
+        DutySchedule::create([
+            'date' => now()->timezone('Asia/Jakarta')->toDateString(),
+            'user_id' => $op1->id,
+            'status' => DutyStatus::Active,
+        ]);
+    });
     $channel = socialTestChannel('instagram');
 
     $comment = makeSocialComment('instagram', 'ig-idem-1');
@@ -188,13 +206,14 @@ test('import ulang komentar yang sama bersifat idempoten dan tidak menggeser cou
     expect((int) Setting::get(TicketAssignmentService::SETTING_RR_LAST_USER))->toBe($op1->id)
         ->and(Ticket::where('external_id', 'ig-idem-1')->count())->toBe(1);
 
-    // Tiket baru berikutnya tetap jatuh ke op2 (counter tidak tergeser oleh duplikat)
+    // Tiket baru berikutnya tetap jatuh ke operator On Duty hari ini
     expect(app(SocialCommentImporter::class)->import('instagram', $channel, [
         makeSocialComment('instagram', 'ig-idem-2'),
     ]))->toBe(1);
 
     $second = Ticket::where('external_id', 'ig-idem-2')->firstOrFail();
-    expect($second->assigned_to)->toBe($op2->id);
+    expect($second->assigned_to)->toBe($op1->id)
+        ->and($op2->id)->not->toBe($op1->id);
 });
 
 test('mode terjadwal yang diterapkan settings:apply-assignment-mode langsung berlaku pada import berikutnya', function () {
@@ -202,6 +221,13 @@ test('mode terjadwal yang diterapkan settings:apply-assignment-mode langsung ber
 
     $admin = User::factory()->create(['role' => UserRole::Admin, 'is_active' => true]);
     $op = User::factory()->create(['role' => UserRole::Operator, 'is_active' => true, 'is_available' => true]);
+    DutySchedule::withoutLockGuard(function () use ($op): void {
+        DutySchedule::create([
+            'date' => now()->timezone('Asia/Jakarta')->toDateString(),
+            'user_id' => $op->id,
+            'status' => DutyStatus::Active,
+        ]);
+    });
     $channel = socialTestChannel('instagram');
 
     $log = app(AssignmentModeService::class)->schedule(

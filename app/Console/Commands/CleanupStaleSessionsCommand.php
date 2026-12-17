@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\User;
+use App\Support\AuthLogger;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
@@ -24,23 +25,32 @@ class CleanupStaleSessionsCommand extends Command
         $threshold = (int) ($this->option('threshold') ?: config('session_policy.active_threshold_minutes', 5));
         $cutoff = now()->subMinutes($threshold);
 
-        $stale = User::whereNotNull('current_session_id')
+        $staleUsers = User::whereNotNull('current_session_id')
             ->where(function ($query) use ($cutoff) {
                 $query->whereNull('last_activity_at')->orWhere('last_activity_at', '<=', $cutoff);
             })
-            ->pluck('id');
+            ->get(['id', 'current_session_id', 'last_activity_at']);
 
-        if ($stale->isNotEmpty()) {
-            User::whereIn('id', $stale)->update([
+        if ($staleUsers->isNotEmpty()) {
+            foreach ($staleUsers as $staleUser) {
+                AuthLogger::markSessionEnded(
+                    $staleUser,
+                    $staleUser->current_session_id,
+                    'expired',
+                    $staleUser->last_activity_at ?? now(),
+                );
+            }
+
+            User::whereIn('id', $staleUsers->pluck('id'))->update([
                 'current_session_id' => null,
                 'last_activity_at' => null,
                 'updated_at' => now(),
             ]);
         }
 
-        $this->info('Sesi basi dibersihkan: '.$stale->count());
+        $this->info('Sesi basi dibersihkan: '.$staleUsers->count());
 
-        Log::info('Pembersihan sesi basi.', ['count' => $stale->count(), 'threshold_minutes' => $threshold]);
+        Log::info('Pembersihan sesi basi.', ['count' => $staleUsers->count(), 'threshold_minutes' => $threshold]);
 
         return self::SUCCESS;
     }

@@ -557,19 +557,9 @@ class DutyScheduleService
             ]);
         }
 
-        $approved = $this->approvedLeaveFor($operator, $date);
-
-        if ($approved !== null) {
+        if (app(AttendanceService::class)->isUserOffOn($operator, $date)) {
             throw ValidationException::withMessages([
-                'user_id' => "{$operator->name} sedang {$approved['type_label']} (disetujui) pada tanggal tersebut.",
-            ]);
-        }
-
-        $pending = $this->pendingLeaveFor($operator, $date);
-
-        if ($pending !== null && ! $confirmPending) {
-            throw ValidationException::withMessages([
-                'confirm_pending' => "{$operator->name} memiliki pengajuan {$pending->type->label()} yang masih menunggu persetujuan pada tanggal tersebut. Konfirmasi untuk tetap menjadwalkan.",
+                'user_id' => "{$operator->name} berstatus Off Duty pada tanggal tersebut dan tidak dapat dijadwalkan On Duty.",
             ]);
         }
     }

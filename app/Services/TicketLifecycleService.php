@@ -76,11 +76,19 @@ class TicketLifecycleService
             }
 
             $now = now();
+            $deadline = $locked->sla_waiting_for === AutoCloseTickets::WAITING_FOR_OPERATOR
+                ? $locked->sla_deadline_at
+                : AutoCloseTickets::computeDeadlineFor($locked, $occurredAt ?? $now);
+
             $locked->forceFill([
                 'status' => self::STATUS_REOPENED,
                 'is_read' => false,
                 'completed_at' => null,
                 'closed_reason' => null,
+                'is_expired' => false,
+                'expired_at' => null,
+                'sla_deadline_at' => $deadline,
+                'sla_waiting_for' => $deadline !== null ? AutoCloseTickets::WAITING_FOR_OPERATOR : null,
                 'first_completed_at' => $locked->first_completed_at ?? $completedAt,
                 'has_been_completed' => true,
                 'last_reopened_at' => $now,

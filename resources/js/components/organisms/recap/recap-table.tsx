@@ -1,35 +1,38 @@
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { REKAP_COLUMNS } from '@/lib/rekap-constants';
 import { cn } from '@/lib/utils';
-import { type RekapRow, type RekapTotals } from '@/types/recap';
+import { type RekapRow, type RekapTableColumn, type RekapTotals } from '@/types/recap';
 
 interface RekapTableProps {
     rows: RekapRow[];
     totals: RekapTotals;
     periodLabel: string;
+    showExpired?: boolean;
 }
-
-const TOTAL_COLS = REKAP_COLUMNS.length + 1;
 
 const formatNumber = (value: number | string | null | undefined) => (typeof value === 'number' ? value.toLocaleString('id-ID') : (value ?? 0));
 
 const cleanChannelLabel = (label: string) => label.replace(/^-+\s*/, '');
 
-export function RekapTable({ rows, totals, periodLabel }: RekapTableProps) {
+export function RekapTable({ rows, totals, periodLabel, showExpired = true }: RekapTableProps) {
+    const visibleColumns = showExpired ? REKAP_COLUMNS : REKAP_COLUMNS.filter((column) => column.key !== 'kedaluwarsa');
+    const totalCols = visibleColumns.length + 1;
+    const dataColWidth = showExpired ? 'w-[11.67%]' : 'w-[14%]';
+
     return (
         <div className="bg-card overflow-x-auto rounded-md border">
             <Table className="w-full min-w-[720px] table-fixed border-collapse text-sm">
                 <colgroup>
                     <col className="w-[30%]" />
-                    {REKAP_COLUMNS.map((column) => (
-                        <col key={column.key} className="w-[14%]" />
+                    {visibleColumns.map((column) => (
+                        <col key={column.key} className={dataColWidth} />
                     ))}
                 </colgroup>
 
                 <TableHeader>
                     <TableRow className="hover:bg-transparent">
                         <TableHead
-                            colSpan={TOTAL_COLS}
+                            colSpan={totalCols}
                             className="dark:bg-muted text-foreground bg-white py-2 text-center text-sm font-medium uppercase"
                         >
                             Rekap Pengaduan BPS Provinsi Riau
@@ -37,7 +40,7 @@ export function RekapTable({ rows, totals, periodLabel }: RekapTableProps) {
                     </TableRow>
                     <TableRow className="hover:bg-transparent">
                         <TableHead
-                            colSpan={TOTAL_COLS}
+                            colSpan={totalCols}
                             className="text-foreground dark:bg-muted bg-white py-1.5 text-center text-sm font-medium uppercase"
                         >
                             Bulan {periodLabel}
@@ -62,9 +65,20 @@ export function RekapTable({ rows, totals, periodLabel }: RekapTableProps) {
                         >
                             Permintaan Informasi
                         </TableHead>
-                        <TableHead rowSpan={2} className="text-foreground py-2 text-center align-middle text-sm font-medium whitespace-nowrap">
+                        <TableHead
+                            rowSpan={2}
+                            className={cn(
+                                'text-foreground py-2 text-center align-middle text-sm font-medium whitespace-nowrap',
+                                showExpired && 'border-r',
+                            )}
+                        >
                             Jumlah
                         </TableHead>
+                        {showExpired && (
+                            <TableHead rowSpan={2} className="py-2 text-center align-middle text-sm font-medium whitespace-nowrap text-rose-700 dark:text-rose-300">
+                                Kedaluwarsa
+                            </TableHead>
+                        )}
                     </TableRow>
                     <TableRow className="hover:bg-transparent">
                         <TableHead className="text-muted-foreground border-r py-1 text-center text-xs font-normal whitespace-nowrap">PST</TableHead>
@@ -77,19 +91,21 @@ export function RekapTable({ rows, totals, periodLabel }: RekapTableProps) {
                 <TableBody>
                     {rows.length === 0 ? (
                         <TableRow>
-                            <TableCell colSpan={TOTAL_COLS} className="text-muted-foreground py-10 text-center text-sm">
+                            <TableCell colSpan={totalCols} className="text-muted-foreground py-10 text-center text-sm">
                                 Belum ada data untuk periode ini.
                             </TableCell>
                         </TableRow>
                     ) : (
-                        rows.map((row) => <RekapTableRow key={row.channel} row={row} />)
+                        rows.map((row) => <RekapTableRow key={row.channel} row={row} columns={visibleColumns} />)
                     )}
                 </TableBody>
 
                 <TableFooter>
                     <TableRow className="bg-muted/50 hover:bg-muted/50">
-                        <TableCell className="bg-muted text-foreground sticky left-0 z-10 h-9 border-r py-1.5 pr-4 pl-4 text-sm font-medium uppercase">Total</TableCell>
-                        {REKAP_COLUMNS.map((column) => (
+                        <TableCell className="bg-muted text-foreground sticky left-0 z-10 h-9 border-r py-1.5 pr-4 pl-4 text-sm font-medium uppercase">
+                            Total
+                        </TableCell>
+                        {visibleColumns.map((column) => (
                             <ValueCell key={column.key} isTotal={column.key === 'jumlah'} className="font-medium">
                                 {formatNumber(totals[column.key])}
                             </ValueCell>
@@ -109,7 +125,7 @@ function ValueCell({ children, isTotal = false, className }: { children: React.R
     );
 }
 
-function RekapTableRow({ row }: { row: RekapRow }) {
+function RekapTableRow({ row, columns }: { row: RekapRow; columns: RekapTableColumn[] }) {
     const children = row.children ?? [];
     const hasChildren = children.length > 0;
 
@@ -126,9 +142,9 @@ function RekapTableRow({ row }: { row: RekapRow }) {
                 </TableCell>
 
                 {hasChildren ? (
-                    <TableCell colSpan={REKAP_COLUMNS.length} className="bg-muted/50 h-9 py-1.5" />
+                    <TableCell colSpan={columns.length} className="bg-muted/50 h-9 py-1.5" />
                 ) : (
-                    REKAP_COLUMNS.map((column) => (
+                    columns.map((column) => (
                         <ValueCell key={column.key} isTotal={column.key === 'jumlah'}>
                             {formatNumber(row[column.key])}
                         </ValueCell>
@@ -141,7 +157,7 @@ function RekapTableRow({ row }: { row: RekapRow }) {
                     <TableCell className="text-muted-foreground bg-card sticky left-0 z-10 min-h-9 border-r py-1.5 pr-4 pl-8 text-left text-sm font-normal break-words whitespace-normal">
                         {cleanChannelLabel(child.channel)}
                     </TableCell>
-                    {REKAP_COLUMNS.map((column) => (
+                    {columns.map((column) => (
                         <ValueCell key={column.key} isTotal={column.key === 'jumlah'}>
                             {formatNumber(child[column.key])}
                         </ValueCell>

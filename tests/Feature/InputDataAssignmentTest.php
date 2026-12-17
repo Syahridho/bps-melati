@@ -168,6 +168,13 @@ test('jalur website publik tetap memakai round robin', function () {
         'is_active' => true,
         'is_available' => true,
     ]);
+    DutySchedule::withoutLockGuard(function () use ($operator): void {
+        DutySchedule::create([
+            'date' => now()->timezone('Asia/Jakarta')->toDateString(),
+            'user_id' => $operator->id,
+            'status' => DutyStatus::Active,
+        ]);
+    });
 
     $this->post(route('tickets.store'), [
         'classification' => 'pengaduan',

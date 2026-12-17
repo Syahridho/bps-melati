@@ -1,5 +1,6 @@
 import { RekapChatMultiSelect } from '@/components/molecules/recap-chat-multi-select';
 import { RekapChatSelect } from '@/components/molecules/recap-chat-select';
+import { RekapExpiredSelect } from '@/components/molecules/recap-expired-select';
 import { RekapPeriodMatrixTable } from '@/components/organisms/recap/recap-period-matrix-table';
 import { RekapPeriodikFilter } from '@/components/molecules/recap-periodic-filter';
 import { RekapPrintActions } from '@/components/organisms/recap/recap-print-actions';
@@ -26,16 +27,18 @@ export default function PeriodicRecapView({
     periodeLabel,
     tampilan,
     status = 'all',
+    kedaluwarsa = '1',
     chat = '0',
     chat_limit = '500',
     chat_limit_max = 2000,
     chat_warning_threshold = 500,
 }: PeriodicRecapProps) {
     const monthsParam = selectedMonths.join(',');
+    const showExpired = kedaluwarsa !== '0';
 
     const { rolePrefix, printUrl, excelUrl, exportOpen, setExportOpen, handleParamChange, handleViewModeChange, handlePrint } = useRekapFilters({
         routeKey: 'periodic-recap',
-        queryParams: { year, months: monthsParam, chat, chat_limit, status },
+        queryParams: { year, months: monthsParam, chat, chat_limit, status, kedaluwarsa },
         frameId: PRINT_FRAME_ID,
         viewMode: tampilan,
         exportPrefix: 'Rekap-Periodik',
@@ -64,6 +67,8 @@ export default function PeriodicRecapView({
                         <RekapViewModeSelect value={tampilan} onValueChange={handleViewModeChange} />
 
                         <RekapStatusSelect value={status} onValueChange={(val) => handleParamChange('status', val)} />
+
+                        <RekapExpiredSelect value={kedaluwarsa} onValueChange={(val) => handleParamChange('kedaluwarsa', val)} />
 
                         <RekapPeriodikFilter
                             year={year}
@@ -157,12 +162,29 @@ export default function PeriodicRecapView({
                         <p className="mt-1 text-xs">Coba pilih tahun atau bulan lain.</p>
                     </div>
                 ) : tampilan === REKAP_VIEW_MODE_RINGKAS ? (
-                    <RekapSummaryTable variant="period" rows={rows} totals={totals} periods={months} periodLabel={periodeLabel} />
+                    <RekapSummaryTable
+                        variant="period"
+                        rows={rows}
+                        totals={totals}
+                        periods={months}
+                        periodLabel={periodeLabel}
+                        showExpired={showExpired}
+                    />
                 ) : (
-                    <RekapPeriodMatrixTable rows={rows} totals={totals} periods={months} periodLabel={periodeLabel} />
+                    <RekapPeriodMatrixTable
+                        rows={rows}
+                        totals={totals}
+                        periods={months}
+                        periodLabel={periodeLabel}
+                        showExpired={showExpired}
+                    />
                 )}
 
-                <p className="text-muted-foreground text-xs">{REKAP_TABLE_NOTES[tampilan]}</p>
+                <p className="text-muted-foreground text-xs">
+                    {REKAP_TABLE_NOTES[tampilan]}
+                    {showExpired &&
+                        ' Kedaluwarsa = Jumlah tiket yang pernah melewati batas waktu balasan operator pada periode terpilih (satu tiket dihitung satu kali, tidak termasuk dalam kolom Jumlah).'}
+                </p>
             </div>
         </AdminPage>
     );

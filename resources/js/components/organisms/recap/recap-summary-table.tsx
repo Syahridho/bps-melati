@@ -14,6 +14,7 @@ interface RekapSummaryTableProps {
      */
     variant: 'period' | 'fixed';
     periodLabel: string;
+    showExpired?: boolean;
 }
 
 /**
@@ -21,9 +22,18 @@ interface RekapSummaryTableProps {
  * Asp + Inf, kolom Jumlah tetap di kanan. Data yang dipakai sama persis dengan
  * tabel detail, penjumlahannya terjadi di `sumMonthCell()`.
  */
-export function RekapSummaryTable({ rows, totals, periods, variant, periodLabel }: RekapSummaryTableProps) {
+export function RekapSummaryTable({ rows, totals, periods, variant, periodLabel, showExpired = true }: RekapSummaryTableProps) {
     if (variant === 'period') {
-        return <RekapPeriodMatrixTable rows={rows} totals={totals} periods={periods} periodLabel={periodLabel} viewMode={REKAP_VIEW_MODE_RINGKAS} />;
+        return (
+            <RekapPeriodMatrixTable
+                rows={rows}
+                totals={totals}
+                periods={periods}
+                periodLabel={periodLabel}
+                viewMode={REKAP_VIEW_MODE_RINGKAS}
+                showExpired={showExpired}
+            />
+        );
     }
 
     return <RekapFixedMatrixTable rows={rows} totals={totals} periods={periods} viewMode={REKAP_VIEW_MODE_RINGKAS} />;

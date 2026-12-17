@@ -18,6 +18,12 @@ class AutoCloseResult
     /** @var array<int, int> */
     public array $closed = [];
 
+    /** @var array<int, int> */
+    public array $expired = [];
+
+    /** @var array<int, string> */
+    public array $expiredCandidates = [];
+
     public static function empty(): self
     {
         return new self;
@@ -33,6 +39,23 @@ class AutoCloseResult
         if (! in_array($ticketId, $this->closed, true)) {
             $this->closed[] = $ticketId;
         }
+    }
+
+    public function considerExpired(Ticket $ticket): void
+    {
+        $this->expiredCandidates[] = $ticket->classification.':'.$ticket->ticket_number;
+    }
+
+    public function markExpired(int $ticketId): void
+    {
+        if (! in_array($ticketId, $this->expired, true)) {
+            $this->expired[] = $ticketId;
+        }
+    }
+
+    public function expiredCount(): int
+    {
+        return count($this->expired);
     }
 
     public function total(): int

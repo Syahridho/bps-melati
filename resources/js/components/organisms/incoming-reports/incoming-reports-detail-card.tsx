@@ -1,3 +1,4 @@
+import { TicketSlaBadge } from '@/components/atoms/ticket-sla-badge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
@@ -62,6 +63,14 @@ export function IncomingReportsDetailCard({
                         <h2 className="min-w-0 text-xl font-bold [overflow-wrap:anywhere] break-words">{ticket.ticket_number}</h2>
                         <Badge variant={classificationVariant(ticket.classification)}>{classificationLabel(ticket.classification)}</Badge>
                         <Badge variant={statusVariant(ticketStatus)}>{statusLabel(ticketStatus)}</Badge>
+                        <TicketSlaBadge
+                            isExpired={ticket.is_expired}
+                            slaWaitingFor={ticket.sla_waiting_for}
+                            slaWaitingLabel={ticket.sla_waiting_label}
+                            slaRemainingLabel={ticket.sla_remaining_label}
+                            slaDeadlineAt={ticket.sla_deadline_at ?? ticket.auto_close_at}
+                            status={ticketStatus}
+                        />
                         {ticket.is_pengawasan && (
                             <Badge variant="outline" className="border-amber-500/50 bg-amber-500/10 text-amber-600 dark:text-amber-400">
                                 Pengawasan
@@ -72,10 +81,14 @@ export function IncomingReportsDetailCard({
                         <Clock className="size-3.5 shrink-0" />
                         <span>Diterima {formatFullDate(ticket.created_at)}</span>
                     </div>
-                    {ticket.auto_close_at && (
+                    {ticket.auto_close_at && !ticket.is_expired && (
                         <div className="text-muted-foreground flex items-start gap-1.5 text-xs">
                             <TimerOff className="mt-0.5 size-3.5 shrink-0" />
-                            <span>Akan ditutup otomatis pada {formatFullDate(ticket.auto_close_at)} bila pelapor tidak membalas.</span>
+                            <span>
+                                {ticket.sla_waiting_for === 'operator'
+                                    ? `Menunggu balasan operator — batas waktu ${formatFullDate(ticket.auto_close_at)}.`
+                                    : `Menunggu balasan pelapor — akan ditutup otomatis pada ${formatFullDate(ticket.auto_close_at)} bila pelapor tidak membalas.`}
+                            </span>
                         </div>
                     )}
                     {ticket.is_pengawasan && ticket.pengawasan_at && (

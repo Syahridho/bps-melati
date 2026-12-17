@@ -203,7 +203,13 @@ class ReplyToTicket
                     }
 
                     if (! $isInternal) {
-                        $updates['last_staff_response_at'] = $response->sent_at ?? now();
+                        $respondedAt = $response->sent_at ?? now();
+                        $deadline = AutoCloseTickets::computeDeadlineFor($locked, $respondedAt);
+                        $updates['last_staff_response_at'] = $respondedAt;
+                        $updates['sla_deadline_at'] = $deadline;
+                        $updates['sla_waiting_for'] = $deadline !== null ? AutoCloseTickets::WAITING_FOR_REPORTER : null;
+                        $updates['is_expired'] = false;
+                        $updates['expired_at'] = null;
                     }
 
                     if ($expectedVersion !== null && $expectedVersion !== $locked->version) {

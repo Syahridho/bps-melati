@@ -17,7 +17,12 @@ class AuthLog extends Model
 {
     protected $fillable = [
         'user_id',
+        'role',
         'event',
+        'session_id_hash',
+        'logged_in_at',
+        'logged_out_at',
+        'logout_reason',
         'email_hash',
         'email_masked',
         'ip_address',
@@ -30,6 +35,8 @@ class AuthLog extends Model
     {
         return [
             'meta' => 'array',
+            'logged_in_at' => 'datetime',
+            'logged_out_at' => 'datetime',
         ];
     }
 

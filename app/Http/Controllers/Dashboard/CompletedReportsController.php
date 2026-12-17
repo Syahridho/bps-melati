@@ -32,7 +32,7 @@ class CompletedReportsController extends Controller
     {
         $filter = new LaporanFilter($request, 'bulan_ini', 15);
 
-        $allowedFilters = ['semua', 'pengaduan', 'aspirasi', 'permintaan', 'permintaan_informasi', 'berkadar_pengawasan', 'ditandai'];
+        $allowedFilters = ['semua', 'pengaduan', 'aspirasi', 'permintaan', 'permintaan_informasi', 'berkadar_pengawasan', 'ditandai', 'kedaluwarsa'];
         if (! in_array($filter->tab, $allowedFilters, true)) {
             $filter->tab = 'semua';
         }
@@ -51,6 +51,7 @@ class CompletedReportsController extends Controller
 
         $fetchTickets = function () use ($filter, $isSemuaWaktu, $fromInput, $toInput, $searchQueryClosure, $filterTab, $perPage) {
             return Ticket::with(['channel', 'flaggedBy'])
+                ->withExists('slaBreaches as has_ever_expired')
                 ->whereIn('status', self::COMPLETED_STATUSES)
                 ->filterByChannels($filter->channels)
                 ->when(! $isSemuaWaktu && $fromInput && $toInput, function ($query) use ($fromInput, $toInput) {
@@ -68,6 +69,8 @@ class CompletedReportsController extends Controller
                         $query->where('is_pengawasan', true);
                     } elseif ($filterTab === 'ditandai') {
                         $query->where('is_flagged', true);
+                    } elseif ($filterTab === 'kedaluwarsa') {
+                        $query->everExpired();
                     }
                 })
                 ->orderByCompletedDesc()
@@ -113,6 +116,8 @@ class CompletedReportsController extends Controller
                 ")
                 ->first();
 
+            $kedaluwarsaCount = (clone $countBaseQuery)->everExpired()->count();
+
             return [
                 'semua' => (int) ($countsData->semua ?? 0),
                 'pengaduan' => (int) ($countsData->pengaduan ?? 0),
@@ -120,6 +125,7 @@ class CompletedReportsController extends Controller
                 'permintaan' => (int) ($countsData->permintaan ?? 0),
                 'berkadar_pengawasan' => (int) ($countsData->berkadar_pengawasan ?? 0),
                 'ditandai' => (int) ($countsData->ditandai ?? 0),
+                'kedaluwarsa' => $kedaluwarsaCount,
             ];
         };
 

@@ -5,6 +5,7 @@
 ])
     @php
         $classificationColumns = ['pengaduan_pst', 'pengaduan_lainnya', 'aspirasi', 'permintaan_informasi'];
+        $showExpired = isset($showExpired) ? (bool) $showExpired : (($kedaluwarsa ?? '1') !== '0');
         $ringkas = ($tampilan ?? 'detail') === 'ringkas';
         $tableRows = $ringkas ? ($ringkasRows ?? $rows) : $rows;
         $tableTotals = $ringkas ? ($ringkasTotals ?? $totals) : $totals;
@@ -32,8 +33,9 @@
             page-break-after: avoid;
             break-after: avoid;
         }
-        col.kolom-kanal { width: 18%; }
-        col.kolom-jumlah { width: 7%; }
+        col.kolom-kanal { width: {{ $showExpired ? '16%' : '18%' }}; }
+        col.kolom-jumlah { width: {{ $showExpired ? '6%' : '7%' }}; }
+        col.kolom-kedaluwarsa { width: 7%; }
         .sub-heading {
             font-size: 9.5pt;
             font-weight: bold;
@@ -226,7 +228,9 @@
         @php
             $isLastChunk = ($chunkIndex === count($monthChunks) - 1);
             $chunkColCount = count($chunkMonths);
-            $colWidth = (75 / ($chunkColCount * $columnsPerMonth)) . '%';
+            $dataAreaPct = $showExpired ? 71 : 75;
+            $colWidth = ($dataAreaPct / ($chunkColCount * $columnsPerMonth)) . '%';
+            $chunkTotalCols = $chunkColCount * $columnsPerMonth + ($showExpired ? 3 : 2);
             $firstMonth = $chunkMonths[0]['label'];
             $lastMonth = end($chunkMonths)['label'];
             $chunkTitle = count($chunkMonths) === 1 ? $firstMonth : "Periode: {$firstMonth} - {$lastMonth}";
@@ -247,6 +251,9 @@
                         @endforeach
                     @endforeach
                     <col class="kolom-jumlah">
+                    @if ($showExpired)
+                        <col class="kolom-kedaluwarsa">
+                    @endif
                 </colgroup>
                 <thead>
                     <tr>
@@ -255,6 +262,9 @@
                             <th @if(! $ringkas) colspan="4" @endif>{{ $month['label'] }}</th>
                         @endforeach
                         <th @if(! $ringkas) rowspan="2" @endif>Jumlah</th>
+                        @if ($showExpired)
+                            <th @if(! $ringkas) rowspan="2" @endif>Kedaluwarsa</th>
+                        @endif
                     </tr>
                     @unless($ringkas)
                         <tr>
@@ -283,6 +293,9 @@
                                     @endif
                                 @endforeach
                                 <td class="angka"></td>
+                                @if ($showExpired)
+                                    <td class="angka"></td>
+                                @endif
                             @else
                                 @php $chunkSum = 0; @endphp
                                 @foreach ($chunkMonths as $month)
@@ -303,6 +316,9 @@
                                     @endif
                                 @endforeach
                                 <td class="angka" style="font-weight: bold;">{{ $chunkSum }}</td>
+                                @if ($showExpired)
+                                    <td class="angka">{{ $row['kedaluwarsa'] ?? 0 }}</td>
+                                @endif
                             @endif
                         </tr>
                         @foreach ($row['children'] as $child)
@@ -327,11 +343,14 @@
                                     @endif
                                 @endforeach
                                 <td class="angka">{{ $childChunkSum }}</td>
+                                @if ($showExpired)
+                                    <td class="angka">{{ $child['kedaluwarsa'] ?? 0 }}</td>
+                                @endif
                             </tr>
                         @endforeach
                     @empty
                         <tr>
-                            <td colspan="{{ count($chunkMonths) * $columnsPerMonth + 2 }}" style="text-align: center; padding: 20px;">
+                            <td colspan="{{ $chunkTotalCols }}" style="text-align: center; padding: 20px;">
                                 Tidak ada data pada periode ini
                             </td>
                         </tr>
@@ -359,12 +378,18 @@
                             @endif
                         @endforeach
                         <td class="angka" style="font-weight: bold;">{{ $totalChunkSum }}</td>
+                        @if ($showExpired)
+                            <td class="angka" style="font-weight: bold;">{{ $tableTotals['kedaluwarsa'] ?? ($expiredTotal ?? 0) }}</td>
+                        @endif
                     </tr>
                 </tfoot>
             </table>
 
             <div class="keterangan">
-                Keterangan: PST = Pelayanan Statistik Terpadu, NonPST = Tidak Pelayanan Statistik Terpadu, Aspirasi = Aspirasi, Permintaan Informasi = Permintaan Informasi.
+                Keterangan: PST = Pelayanan Statistik Terpadu, NonPST = Tidak Pelayanan Statistik Terpadu, Asp = Aspirasi, Inf = Permintaan Informasi.
+                @if ($showExpired)
+                    Kedaluwarsa = Jumlah tiket yang pernah melewati batas waktu balasan operator pada periode terpilih (satu tiket dihitung satu kali, tidak termasuk dalam kolom Jumlah).
+                @endif
             </div>
 
             @if ($isLastChunk && isset($penandaTangan))
@@ -405,6 +430,9 @@
                             Klasifikasi: <strong>{{ ucfirst(str_replace('_', ' ', $ticket->classification)) }}</strong> &bull;
                             Kanal: <strong>{{ $ticket->channel?->name ?? '-' }}</strong> &bull;
                             Pelapor: <strong>{{ $ticket->reporter_name ?: 'Anonim' }}</strong>
+                            @if ($ticket->isExpiredTicket())
+                                &bull; <strong style="color: #b91c1c;">[Kedaluwarsa]</strong>
+                            @endif
                         </div>
                     </div>
 

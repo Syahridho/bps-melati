@@ -4,12 +4,11 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import LeaveRequestDetailDialog from '@/components/view/dashboard/duty-schedule/leave-request-detail';
-import LeaveRequestDialog from '@/components/view/dashboard/leave-requests/leave-request-dialog';
 import { useDutyRealtimeSubscriber } from '@/hooks/use-duty-realtime';
 import { addMonths, buildMonthMatrix, formatDate, monthKey, parseIsoDate } from '@/lib/duty-date';
 import { cn } from '@/lib/utils';
 import { type DutyCalendarDay, type DutyCalendarMonth, type LeaveRequestItem } from '@/types/duty-schedule';
-import { BriefcaseBusiness, CalendarPlus, ChevronLeft, ChevronRight, Clock, MoreHorizontal, TriangleAlert } from 'lucide-react';
+import { BriefcaseBusiness, ChevronLeft, ChevronRight, Clock, MoreHorizontal, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -145,15 +144,11 @@ function DayCellMobileMarkers({ day }: { day: DutyCalendarDay }) {
 export default function OperatorCalendar({
     calendar: initialCalendar,
     calendarEndpoint,
-    leaveTypes,
-    holidays,
-    workWeekdays,
     todayDate,
 }: OperatorCalendarProps) {
     const [calendar, setCalendar] = useState<DutyCalendarMonth>(initialCalendar);
     const [loading, setLoading] = useState(false);
     const [detailDate, setDetailDate] = useState<string | null>(null);
-    const [leaveDate, setLeaveDate] = useState<string | null | undefined>(undefined);
     const [menuDate, setMenuDate] = useState<string | null>(null);
     const [detailLeave, setDetailLeave] = useState<LeaveRequestItem | null>(null);
 
@@ -260,9 +255,6 @@ export default function OperatorCalendar({
                     >
                         <ChevronRight className="size-4" />
                     </Button>
-                    <Button onClick={() => setLeaveDate(null)} className="sm:ml-2">
-                        <CalendarPlus className="mr-1 size-4" /> Ajukan Cuti
-                    </Button>
                 </div>
             </div>
 
@@ -344,9 +336,6 @@ export default function OperatorCalendar({
                                                 </button>
                                             </DropdownMenuTrigger>
                                             <DropdownMenuContent align="end" className="w-64">
-                                                <DropdownMenuItem onSelect={() => setLeaveDate(date)}>
-                                                    <CalendarPlus className="mr-2 size-4" /> Ajukan cuti/izin pada tanggal ini
-                                                </DropdownMenuItem>
                                                 <DropdownMenuItem onSelect={() => setDetailDate(date)}>
                                                     {day?.is_today ? 'Lihat detail hari ini' : 'Lihat detail tanggal ini'}
                                                 </DropdownMenuItem>
@@ -436,9 +425,6 @@ export default function OperatorCalendar({
                                         </button>
                                     ))}
                                 </div>
-                                <Button size="sm" variant="outline" onClick={() => setLeaveDate(day.date)}>
-                                    Ajukan
-                                </Button>
                             </div>
                         ))
                     )}
@@ -509,16 +495,6 @@ export default function OperatorCalendar({
                         <Button variant="outline" onClick={() => setDetailDate(null)}>
                             Tutup
                         </Button>
-                        {detailDay && !detailDay.is_weekend && detailDay.holiday === null ? (
-                            <Button
-                                onClick={() => {
-                                    setLeaveDate(detailDay.date);
-                                    setDetailDate(null);
-                                }}
-                            >
-                                <CalendarPlus className="mr-1 size-4" /> Ajukan cuti
-                            </Button>
-                        ) : null}
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
@@ -533,24 +509,6 @@ export default function OperatorCalendar({
                 }}
                 onCancelled={refresh}
             />
-
-            {leaveDate !== undefined ? (
-                <LeaveRequestDialog
-                    key={leaveDate ?? 'blank'}
-                    open
-                    onOpenChange={(open) => {
-                        if (!open) {
-                            setLeaveDate(undefined);
-                        }
-                    }}
-                    leaveTypes={leaveTypes}
-                    holidays={holidays}
-                    workWeekdays={workWeekdays}
-                    todayDate={todayDate}
-                    initialDate={leaveDate}
-                    onSubmitted={refresh}
-                />
-            ) : null}
         </div>
     );
 }

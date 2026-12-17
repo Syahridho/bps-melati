@@ -22,11 +22,16 @@ use App\Models\Holiday;
 use App\Models\LeaveRequest;
 use App\Models\OperatorLoginLog;
 use App\Models\User;
+use App\Models\UserOffDay;
+use App\Services\AttendanceService;
 use App\Services\AuditLogger;
+use App\Services\AuthLoginLogService;
 use App\Services\DutyScheduleService;
 use App\Services\HolidayExcelService;
 use App\Services\LeaveRequestService;
 use App\Support\DutyCache;
+use App\Support\ExportFilename;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -41,6 +46,7 @@ class DutyScheduleController extends Controller
     public function __construct(
         private readonly DutyScheduleService $dutySchedules,
         private readonly LeaveRequestService $leaveRequests,
+        private readonly AuthLoginLogService $authLoginLogs,
     ) {}
 
     /**
@@ -50,7 +56,7 @@ class DutyScheduleController extends Controller
     public function index(Request $request): Response
     {
         $week = $this->resolveDate($request->query('week')) ?? $this->dutySchedules->today();
-        $logDate = $this->resolveDate($request->query('log_date')) ?? $this->dutySchedules->today();
+        $logMonth = $this->authLoginLogs->normalizeMonth($request->query('log_month'));
         $holidayYear = (int) ($request->query('holiday_year') ?? $this->dutySchedules->today()->format('Y'));
 
         $operators = User::query()
@@ -91,7 +97,7 @@ class DutyScheduleController extends Controller
 
         $loginLogs = OperatorLoginLog::query()
             ->with('user:id,name')
-            ->onDate($logDate->toDateString())
+            ->onDate($this->dutySchedules->today()->toDateString())
             ->orderByDesc('logged_in_at')
             ->limit(200)
             ->get()
@@ -121,7 +127,9 @@ class DutyScheduleController extends Controller
             'holidays' => $holidays,
             'holidayYear' => $holidayYear,
             'loginLogs' => $loginLogs,
-            'logDate' => $logDate->toDateString(),
+            'logMonth' => $logMonth,
+            'currentMonth' => $this->authLoginLogs->currentMonth(),
+            'allUsers' => $this->authLoginLogs->usersForFilter(),
             'today' => $this->dutySchedules->todayDuty(),
             'todayDate' => $this->dutySchedules->today()->toDateString(),
             'leaveTypes' => LeaveType::options(),
@@ -374,6 +382,78 @@ class DutyScheduleController extends Controller
         ]);
     }
 
+    public function attendanceMatrix(Request $request, AttendanceService $attendance): JsonResponse
+    {
+        $month = (string) $request->query('month', $attendance->today()->format('Y-m'));
+
+        return response()->json($attendance->monthlyMatrix($month));
+    }
+
+    public function attendanceUserDetail(Request $request, User $user, AttendanceService $attendance): JsonResponse
+    {
+        $month = (string) $request->query('month', $attendance->today()->format('Y-m'));
+
+        return response()->json($attendance->userMonthlyDetail($user, $month));
+    }
+
+    public function storeOffDay(Request $request, AttendanceService $attendance): JsonResponse|RedirectResponse
+    {
+        $validated = $request->validate([
+            'user_id' => ['required', 'integer', 'exists:users,id'],
+            'date' => ['required', 'date'],
+            'note' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $operator = User::query()->findOrFail((int) $validated['user_id']);
+        $date = Carbon::parse((string) $validated['date'], AttendanceService::TZ)->startOfDay();
+        $offDay = $attendance->setOffDuty($operator, $date, $request->user(), $validated['note'] ?? null);
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'message' => "{$operator->name} diatur menjadi Off Duty pada {$date->toDateString()}.",
+                'off_day' => [
+                    'id' => $offDay->id,
+                    'user_id' => $offDay->user_id,
+                    'date' => $offDay->date->toDateString(),
+                    'note' => $offDay->note,
+                ],
+            ], 201);
+        }
+
+        return back()->with('success', "{$operator->name} diatur menjadi Off Duty pada {$date->toDateString()}.");
+    }
+
+    public function setOnDuty(Request $request, AttendanceService $attendance): JsonResponse|RedirectResponse
+    {
+        $validated = $request->validate([
+            'user_id' => ['required', 'integer', 'exists:users,id'],
+            'date' => ['required', 'date'],
+        ]);
+
+        $operator = User::query()->findOrFail((int) $validated['user_id']);
+        $date = Carbon::parse((string) $validated['date'], AttendanceService::TZ)->startOfDay();
+        $attendance->setOnDuty($operator, $date, $request->user());
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'message' => "{$operator->name} dikembalikan menjadi On Duty pada {$date->toDateString()}.",
+            ]);
+        }
+
+        return back()->with('success', "{$operator->name} dikembalikan menjadi On Duty pada {$date->toDateString()}.");
+    }
+
+    public function destroyOffDay(Request $request, UserOffDay $offDay): JsonResponse|RedirectResponse
+    {
+        $offDay->delete();
+
+        if ($request->expectsJson()) {
+            return response()->json(['message' => 'Status Off berhasil dihapus.']);
+        }
+
+        return back()->with('success', 'Status Off berhasil dihapus.');
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -396,6 +476,44 @@ class DutyScheduleController extends Controller
             'review_note' => $leave->review_note,
             'created_at' => $leave->created_at?->toIso8601String(),
         ], $this->leaveRequests->attachmentMetadata($leave));
+    }
+
+    /**
+     * Endpoint JSON Log Login (dari `auth_logs`, semua role, read-only, khusus admin).
+     */
+    public function loginLogs(Request $request): JsonResponse
+    {
+        $perPage = (int) $request->query('per_page', 15);
+
+        return response()->json($this->authLoginLogs->paginate($request->query(), $perPage));
+    }
+
+    /**
+     * Export Excel (.xlsx) Log Login sesuai filter aktif (waktu WIB, khusus admin).
+     */
+    public function exportLoginLogsExcel(Request $request): HttpResponse
+    {
+        $binary = $this->authLoginLogs->buildExcelBinary($request->query());
+        $filename = ExportFilename::make('Log-Login', now()->timezone(AuthLoginLogService::TZ)->format('Ymd-His'), 'xlsx');
+
+        return response($binary, 200, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
+        ]);
+    }
+
+    /**
+     * Export PDF (cetak A4 landscape) Log Login sesuai filter aktif (waktu WIB, khusus admin).
+     */
+    public function exportLoginLogsPdf(Request $request): View
+    {
+        $export = $this->authLoginLogs->allForExport($request->query());
+
+        return view('duty-schedules.login-logs-pdf', [
+            'rows' => $export['rows'],
+            'filterSummary' => $export['filter_summary'],
+            'printedAt' => now()->timezone(AuthLoginLogService::TZ)->locale('id')->translatedFormat('d F Y, H.i').' WIB',
+        ]);
     }
 
     private function resolveDate(mixed $value): ?Carbon

@@ -6,6 +6,8 @@ use App\Models\DutySchedule;
 use App\Models\DutyScheduleOverride;
 use App\Models\OperatorLoginLog;
 use App\Models\User;
+use App\Models\UserOffDay;
+use App\Services\AttendanceService;
 use App\Services\DutyScheduleService;
 use App\Support\ClientIpResolver;
 use App\Support\DutyCache;
@@ -47,7 +49,11 @@ class RecordOperatorLogin
                 ->whereDate('date', $date)
                 ->where('user_id', $user->id)
                 ->first();
-            $isOnDuty = $schedule !== null;
+            $isOff = UserOffDay::query()
+                ->whereDate('date', $date)
+                ->where('user_id', $user->id)
+                ->exists();
+            $isOnDuty = $schedule !== null && ! $isOff;
         }
         $lateMinutes = null;
 
@@ -64,6 +70,13 @@ class RecordOperatorLogin
             'is_on_duty' => $isOnDuty,
             'late_minutes' => $lateMinutes,
         ]);
+
+        // Sinkronkan kehadiran otomatis agar login langsung tercatat sebagai Hadir (H).
+        try {
+            app(AttendanceService::class)->recordPageActivity($user, $now);
+        } catch (\Throwable $e) {
+            report($e);
+        }
 
         if ($isOnDuty) {
             Cache::put(

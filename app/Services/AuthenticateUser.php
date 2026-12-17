@@ -76,10 +76,18 @@ class AuthenticateUser
 
         // Audit log DI LUAR transaksi: bila commit gagal, baris login_success
         // tidak ikut hilang, dan penulisannya tidak menambah latensi di dalam lock.
-        AuthLogger::record(AuthLogger::LOGIN_SUCCESS, $request, $loggedIn, $email, 'web', [
-            'took_over' => $force,
-            'session_id_suffix' => substr((string) $loggedIn->current_session_id, -8),
-        ]);
+        AuthLogger::record(
+            event: AuthLogger::LOGIN_SUCCESS,
+            request: $request,
+            user: $loggedIn,
+            attemptedEmail: $email,
+            context: 'web',
+            extra: [
+                'took_over' => $force,
+                'session_id_suffix' => substr((string) $loggedIn->current_session_id, -8),
+            ],
+            sessionId: $loggedIn->current_session_id,
+        );
 
         UserLoggedIn::dispatch($loggedIn);
 
@@ -141,7 +149,9 @@ class AuthenticateUser
     {
         $request->session()->regenerate();
 
-        Auth::guard('web')->login($user);
+        AuthLogger::withoutLoginEventListener(static function () use ($user): void {
+            Auth::guard('web')->login($user);
+        });
 
         $user->forceFill([
             'current_session_id' => $request->session()->getId(),

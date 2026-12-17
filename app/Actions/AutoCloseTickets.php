@@ -2,12 +2,19 @@
 
 namespace App\Actions;
 
+use App\Enums\UserRole;
+use App\Events\TicketUpdated;
 use App\Models\Setting;
 use App\Models\Ticket;
+use App\Models\TicketResponse;
+use App\Models\TicketSlaBreach;
 use App\Models\TicketStatusHistory;
+use App\Models\User;
+use App\Notifications\LaporanNotification;
 use App\Services\AuditLogger;
 use App\Services\TicketCacheInvalidator;
 use App\Support\AppSettings;
+use App\Support\SafeBroadcast;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -33,6 +40,10 @@ use Throwable;
 class AutoCloseTickets
 {
     public const CLOSED_REASON = 'auto_close';
+
+    public const WAITING_FOR_REPORTER = 'reporter';
+
+    public const WAITING_FOR_OPERATOR = 'operator';
 
     public const RATING_SOURCE_AUTO = 'auto';
 
@@ -65,93 +76,215 @@ class AutoCloseTickets
         $result = AutoCloseResult::empty();
         $stopped = false;
 
-        // 1. Process pengawasan tickets
-        $pengawasanRaw = trim((string) Setting::get('kadar_pengawasan_hari', '30'));
-        if ($pengawasanRaw !== '' && ctype_digit($pengawasanRaw) && (int) $pengawasanRaw > 0) {
-            $pengawasanDays = (int) $pengawasanRaw;
-            $this->pengawasanCandidateQuery($pengawasanDays)->chunkById(
-                200,
-                function ($tickets) use ($result, $limit, $dryRun, $pengawasanDays, &$stopped): bool {
-                    foreach ($tickets as $ticket) {
-                        if ($limit !== null && $result->total() >= $limit) {
-                            $stopped = true;
+        // 1. Fase menunggu pelapor -> tutup otomatis (closed_reason = auto_close, BUKAN kedaluwarsa).
+        $this->expiredCandidateQuery()->chunkById(
+            200,
+            function ($tickets) use ($result, $limit, $dryRun, &$stopped): bool {
+                foreach ($tickets as $ticket) {
+                    if ($limit !== null && $result->total() >= $limit) {
+                        $stopped = true;
 
-                            return false;
-                        }
-
-                        $result->consider($ticket);
-
-                        if ($dryRun) {
-                            continue;
-                        }
-
-                        try {
-                            if ($this->closeOne((int) $ticket->id, $pengawasanDays)) {
-                                $result->markClosed((int) $ticket->id);
-                            }
-                        } catch (Throwable $e) {
-                            report($e);
-
-                            Log::error('Gagal memproses kandidat auto close pengawasan.', [
-                                'ticket_id' => $ticket->id,
-                                'error' => $e->getMessage(),
-                            ]);
-                        }
+                        return false;
                     }
 
-                    return true;
-                }
-            );
+                    $result->consider($ticket);
 
-            if ($stopped) {
-                return $result;
-            }
-        }
-
-        // 2. Process regular tickets by classification windows
-        $windows = $this->resolveWindows();
-
-        foreach ($windows as $classification => $days) {
-            $this->candidateQuery($classification, $days)->chunkById(
-                200,
-                function ($tickets) use ($result, $limit, $dryRun, $days, &$stopped): bool {
-                    foreach ($tickets as $ticket) {
-                        if ($limit !== null && $result->total() >= $limit) {
-                            $stopped = true;
-
-                            return false;
-                        }
-
-                        $result->consider($ticket);
-
-                        if ($dryRun) {
-                            continue;
-                        }
-
-                        try {
-                            if ($this->closeOne((int) $ticket->id, $days)) {
-                                $result->markClosed((int) $ticket->id);
-                            }
-                        } catch (Throwable $e) {
-                            report($e);
-
-                            Log::error('Gagal memproses kandidat auto close.', [
-                                'ticket_id' => $ticket->id,
-                                'error' => $e->getMessage(),
-                            ]);
-                        }
+                    if ($dryRun) {
+                        continue;
                     }
 
-                    return true;
-                }
-            );
+                    try {
+                        $days = $ticket->last_staff_response_at !== null && $ticket->sla_deadline_at !== null
+                            ? max(1, (int) round($ticket->last_staff_response_at->diffInHours($ticket->sla_deadline_at) / 24))
+                            : 1;
 
-            if ($stopped) {
-                break;
+                        if ($this->closeOne((int) $ticket->id, $days)) {
+                            $result->markClosed((int) $ticket->id);
+                        }
+                    } catch (Throwable $e) {
+                        report($e);
+
+                        Log::error('Gagal memproses kandidat auto close.', [
+                            'ticket_id' => $ticket->id,
+                            'error' => $e->getMessage(),
+                        ]);
+                    }
+                }
+
+                return true;
             }
-        }
+        );
+
+        // 2. Fase menunggu operator -> tandai Kedaluwarsa (tiket tetap aktif & bisa dibalas)
+        //    dan catat keterlambatan PIC saat itu di `ticket_sla_breaches`.
+        $this->operatorBreachCandidateQuery()->chunkById(
+            200,
+            function ($tickets) use ($result, $limit, $dryRun): bool {
+                foreach ($tickets as $ticket) {
+                    if ($limit !== null && count($result->expiredCandidates) >= $limit) {
+                        return false;
+                    }
+
+                    $result->considerExpired($ticket);
+
+                    if ($dryRun) {
+                        continue;
+                    }
+
+                    try {
+                        if ($this->markExpiredOne((int) $ticket->id)) {
+                            $result->markExpired((int) $ticket->id);
+                        }
+                    } catch (Throwable $e) {
+                        report($e);
+
+                        Log::error('Gagal menandai tiket kedaluwarsa.', [
+                            'ticket_id' => $ticket->id,
+                            'error' => $e->getMessage(),
+                        ]);
+                    }
+                }
+
+                return true;
+            }
+        );
 
         return $result;
+    }
+
+    /**
+     * Query kandidat tiket menunggu pelapor yang tenggatnya sudah terlewati.
+     *
+     * @return Builder<Ticket>
+     */
+    public function expiredCandidateQuery(): Builder
+    {
+        return Ticket::query()
+            ->whereIn('status', self::CANDIDATE_STATUSES)
+            ->where('sla_waiting_for', self::WAITING_FOR_REPORTER)
+            ->whereNotNull('sla_deadline_at')
+            ->where('sla_deadline_at', '<=', now())
+            ->whereDoesntHave('responses', function ($query): void {
+                $query->where('is_system', false)
+                    ->whereNull('user_id')
+                    ->whereRaw(
+                        'COALESCE(ticket_responses.sent_at, ticket_responses.created_at) >= COALESCE(tickets.last_staff_response_at, tickets.created_at)'
+                    );
+            });
+    }
+
+    /**
+     * Query kandidat tiket menunggu operator yang tenggatnya sudah terlewati dan belum ditandai kedaluwarsa.
+     *
+     * @return Builder<Ticket>
+     */
+    public function operatorBreachCandidateQuery(): Builder
+    {
+        return Ticket::query()
+            ->where('status', '!=', 'selesai')
+            ->where('sla_waiting_for', self::WAITING_FOR_OPERATOR)
+            ->where('is_expired', false)
+            ->whereNotNull('sla_deadline_at')
+            ->where('sla_deadline_at', '<=', now());
+    }
+
+    /**
+     * Tandai satu tiket sebagai Kedaluwarsa (operator terlambat membalas),
+     * catat ke `ticket_sla_breaches`, siarkan Reverb, dan beri notifikasi ke PIC + admin.
+     * Idempotent: tidak membuat catatan ganda bila dijalankan ulang.
+     */
+    public function markExpiredOne(int $ticketId): bool
+    {
+        $marked = DB::transaction(function () use ($ticketId): bool {
+            $ticket = Ticket::query()->lockForUpdate()->find($ticketId);
+
+            if (
+                $ticket === null
+                || $ticket->status === 'selesai'
+                || $ticket->is_expired
+                || $ticket->sla_waiting_for !== self::WAITING_FOR_OPERATOR
+                || $ticket->sla_deadline_at === null
+                || $ticket->sla_deadline_at->isFuture()
+            ) {
+                return false;
+            }
+
+            $expiredAt = now();
+
+            $updated = Ticket::query()
+                ->whereKey($ticket->id)
+                ->where('is_expired', false)
+                ->update([
+                    'is_expired' => true,
+                    'expired_at' => $expiredAt,
+                ]);
+
+            if ($updated !== 1) {
+                return false;
+            }
+
+            TicketSlaBreach::query()->create([
+                'ticket_id' => $ticket->id,
+                'pic_user_id' => $ticket->assigned_to,
+                'deadline_at' => $ticket->sla_deadline_at,
+                'expired_at' => $expiredAt,
+                'responded_at' => null,
+            ]);
+
+            return true;
+        }, 3);
+
+        if (! $marked) {
+            return false;
+        }
+
+        $ticket = Ticket::query()->find($ticketId);
+        if ($ticket !== null) {
+            app(TicketCacheInvalidator::class)->invalidateTicket($ticket);
+            SafeBroadcast::send(
+                'TicketUpdated',
+                fn () => TicketUpdated::dispatch($ticket, null),
+                ['ticket_id' => $ticket->id, 'reason' => 'sla_expired'],
+            );
+            $this->notifyExpired($ticket);
+        }
+
+        return true;
+    }
+
+    private function notifyExpired(Ticket $ticket): void
+    {
+        $recipientIds = User::query()
+            ->where('role', UserRole::Admin->value)
+            ->where('is_active', true)
+            ->pluck('id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
+
+        if ($ticket->assigned_to !== null) {
+            $pic = User::query()->whereKey($ticket->assigned_to)->where('is_active', true)->first();
+            if ($pic !== null && ! in_array((int) $pic->id, $recipientIds, true)) {
+                $recipientIds[] = (int) $pic->id;
+            }
+        }
+
+        foreach ($recipientIds as $recipientId) {
+            $user = User::query()->find($recipientId);
+            if ($user === null) {
+                continue;
+            }
+
+            $prefix = $user->isAdmin() ? '/dashboard/admin' : '/dashboard/operator';
+            $user->notify(new LaporanNotification('tiket_kedaluwarsa', [
+                'id' => $ticket->id,
+                'ticket_number' => $ticket->ticket_number,
+                'type' => 'tiket_kedaluwarsa',
+                'title' => "Tiket {$ticket->ticket_number} Kedaluwarsa",
+                'message' => 'Batas waktu tanggapan operator terlewati. Tiket masih aktif dan segera membutuhkan balasan.',
+                'url' => "{$prefix}/incoming-reports/{$ticket->ticket_number}",
+                'actor_name' => null,
+            ], [$recipientId]));
+        }
     }
 
     /**
@@ -243,32 +376,39 @@ class AutoCloseTickets
     public function closeOne(int $ticketId, int $days): bool
     {
         try {
-            $closed = DB::transaction(function () use ($ticketId, $days): bool {
+            $systemResponse = null;
+
+            $closed = DB::transaction(function () use ($ticketId, $days, &$systemResponse): bool {
                 $ticket = Ticket::query()->lockForUpdate()->find($ticketId);
 
                 if ($ticket === null || ! in_array($ticket->status, self::CANDIDATE_STATUSES, true)) {
                     return false;
                 }
 
-                if ($ticket->last_staff_response_at === null) {
-                    return false;
+                $deadline = $ticket->sla_deadline_at;
+                if ($deadline === null && $ticket->last_staff_response_at !== null) {
+                    $deadline = $ticket->last_staff_response_at->copy()->addDays($days);
                 }
 
-                if ($ticket->last_staff_response_at->copy()->addDays($days)->isFuture()) {
+                if ($deadline === null || $deadline->isFuture()) {
                     return false;
                 }
 
                 // Cek ulang di dalam lock: kalau pelapor membalas sejak titik
                 // awal hitungan, tiket ini tidak lagi layak ditutup.
-                $hasLaterReporterReply = $ticket->responses()
-                    ->where('is_system', false)
-                    ->whereNull('user_id')
-                    ->whereRaw('COALESCE(sent_at, created_at) >= ?', [$ticket->last_staff_response_at])
-                    ->exists();
+                if ($ticket->last_staff_response_at !== null) {
+                    $hasLaterReporterReply = $ticket->responses()
+                        ->where('is_system', false)
+                        ->whereNull('user_id')
+                        ->whereRaw('COALESCE(sent_at, created_at) >= ?', [$ticket->last_staff_response_at])
+                        ->exists();
 
-                if ($hasLaterReporterReply) {
-                    return false;
+                    if ($hasLaterReporterReply) {
+                        return false;
+                    }
                 }
+
+                $resolvedDays = max(1, $days);
 
                 $completedAt = now();
                 $previousStatus = $ticket->status;
@@ -279,11 +419,11 @@ class AutoCloseTickets
                     && $ticket->rating === null
                     && $ticket->first_completed_at === null;
 
-                $ticket->responses()->create([
+                $systemResponse = $ticket->responses()->create([
                     'user_id' => null,
                     'type' => 'respon_substantif',
                     'is_system' => true,
-                    'message' => self::systemMessage($days),
+                    'message' => self::systemMessage($resolvedDays),
                     'sent_at' => $completedAt,
                 ]);
 
@@ -296,6 +436,10 @@ class AutoCloseTickets
                         'first_completed_at' => $ticket->first_completed_at ?? $completedAt,
                         'has_been_completed' => true,
                         'closed_reason' => self::CLOSED_REASON,
+                        'is_expired' => false,
+                        'expired_at' => null,
+                        'sla_deadline_at' => null,
+                        'sla_waiting_for' => null,
                     ]);
 
                 if ($updated !== 1) {
@@ -321,6 +465,14 @@ class AutoCloseTickets
                 $ticket = Ticket::query()->find($ticketId);
                 $this->recordAutoCloseAudit($ticket);
                 app(TicketCacheInvalidator::class)->invalidateTicket($ticket);
+
+                if ($ticket !== null && $systemResponse instanceof TicketResponse) {
+                    SafeBroadcast::send(
+                        'TicketUpdated',
+                        fn () => TicketUpdated::dispatch($ticket, $systemResponse),
+                        ['ticket_id' => $ticket->id, 'reason' => 'auto_close'],
+                    );
+                }
             }
 
             return $closed;
@@ -394,14 +546,12 @@ class AutoCloseTickets
     }
 
     /**
-     * Tenggat auto close untuk satu tiket, atau null bila fiturnya nonaktif
-     * untuk klasifikasi tersebut / tiket belum pernah dibalas petugas.
-     *
-     * Dipakai controller agar tanggal tampil dihitung di server, bukan di klien.
+     * Hitung tenggat baru saat petugas membalas tiket (atau saat backfill),
+     * berdasarkan pengaturan saat ini. Return null bila batas hari = 0 / nonaktif.
      */
-    public static function deadlineFor(Ticket $ticket): ?Carbon
+    public static function computeDeadlineFor(Ticket $ticket, ?Carbon $from = null): ?Carbon
     {
-        if ($ticket->last_staff_response_at === null || $ticket->status === 'selesai') {
+        if ($from === null) {
             return null;
         }
 
@@ -415,11 +565,101 @@ class AutoCloseTickets
             $days = self::windows()[$ticket->classification] ?? null;
         }
 
-        if ($days === null) {
+        if ($days === null || $days <= 0) {
             return null;
         }
 
-        return $ticket->last_staff_response_at->copy()->addDays($days);
+        return $from->copy()->addDays($days);
+    }
+
+    /**
+     * Tenggat auto close aktif untuk satu tiket (diambil dari `sla_deadline_at`
+     * yang sudah dibekukan saat balasan petugas), atau null bila hitung mundur
+     * tidak berjalan / tiket sudah selesai.
+     */
+    public static function deadlineFor(Ticket $ticket): ?Carbon
+    {
+        if ($ticket->status === 'selesai') {
+            return null;
+        }
+
+        if ($ticket->sla_deadline_at !== null) {
+            return $ticket->sla_deadline_at->copy();
+        }
+
+        return null;
+    }
+
+    /**
+     * Payload ringkas SLA / Kedaluwarsa untuk dipakai konsisten di tabel, detail, rekap, dan API.
+     *
+     * @return array{
+     *     is_expired: bool,
+     *     expired_at: string|null,
+     *     sla_deadline_at: string|null,
+     *     sla_remaining_seconds: int|null,
+     *     sla_remaining_label: string|null
+     * }
+     */
+    public static function slaPayload(Ticket $ticket): array
+    {
+        $tz = 'Asia/Jakarta';
+        $isExpired = $ticket->isExpiredTicket();
+        $expiredAt = $isExpired
+            ? $ticket->expired_at?->copy()->timezone($tz)->toIso8601String()
+            : null;
+        $waitingFor = $ticket->status === 'selesai' ? null : $ticket->sla_waiting_for;
+        $waitingLabel = match ($waitingFor) {
+            self::WAITING_FOR_REPORTER => 'Menunggu pelapor',
+            self::WAITING_FOR_OPERATOR => 'Menunggu operator',
+            default => null,
+        };
+        $deadline = self::deadlineFor($ticket);
+
+        if ($deadline === null) {
+            return [
+                'is_expired' => $isExpired,
+                'expired_at' => $expiredAt,
+                'sla_waiting_for' => $waitingFor,
+                'sla_waiting_label' => $waitingLabel,
+                'sla_deadline_at' => null,
+                'sla_remaining_seconds' => null,
+                'sla_remaining_label' => null,
+            ];
+        }
+
+        $remainingSeconds = (int) now()->diffInSeconds($deadline, false);
+
+        return [
+            'is_expired' => $isExpired,
+            'expired_at' => $expiredAt,
+            'sla_waiting_for' => $waitingFor,
+            'sla_waiting_label' => $waitingLabel,
+            'sla_deadline_at' => $deadline->copy()->timezone($tz)->toIso8601String(),
+            'sla_remaining_seconds' => max(0, $remainingSeconds),
+            'sla_remaining_label' => self::formatRemaining($remainingSeconds),
+        ];
+    }
+
+    public static function formatRemaining(int $seconds): string
+    {
+        if ($seconds <= 0) {
+            return 'Lewat batas';
+        }
+
+        $days = intdiv($seconds, 86400);
+        $hours = intdiv($seconds % 86400, 3600);
+        $minutes = intdiv($seconds % 3600, 60);
+
+        if ($days > 0) {
+            return $hours > 0 ? "{$days} hari {$hours} jam" : "{$days} hari";
+        }
+
+        if ($hours > 0) {
+            return $minutes > 0 ? "{$hours} jam {$minutes} menit" : "{$hours} jam";
+        }
+
+        return $minutes > 0 ? "{$minutes} menit" : '< 1 menit';
     }
 
     /**

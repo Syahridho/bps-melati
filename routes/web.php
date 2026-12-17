@@ -14,17 +14,14 @@ use App\Http\Controllers\Dashboard\CompletedReportsController;
 use App\Http\Controllers\Dashboard\DashboardController;
 use App\Http\Controllers\Dashboard\IncomingReportsController;
 use App\Http\Controllers\Dashboard\InputDataController;
-use App\Http\Controllers\Dashboard\LeaveRequestController;
 use App\Http\Controllers\Dashboard\MyDutyCalendarController;
 use App\Http\Controllers\Dashboard\MyDutyScheduleController;
-use App\Http\Controllers\Dashboard\MyLeaveHistoryController;
 use App\Http\Controllers\Dashboard\MyReportsController;
 use App\Http\Controllers\Dashboard\OperatorController;
 use App\Http\Controllers\Dashboard\Recap\MonthlyRecapController;
 use App\Http\Controllers\Dashboard\Recap\PeriodicRecapController;
 use App\Http\Controllers\Dashboard\SocialSyncController;
 use App\Http\Controllers\Dashboard\TicketAssignmentController;
-use App\Http\Controllers\LeaveRequestAttachmentController;
 use App\Http\Controllers\LegalPageController;
 use App\Http\Controllers\PushSubscriptionController;
 use App\Http\Controllers\Settings\MetaConnectionController;
@@ -52,9 +49,6 @@ Route::post('/check/{ticketNumber}/complete', [CheckTicketController::class, 'co
 Route::get('/check/lampiran/{type}/{id}', CheckAttachmentDownloadController::class)->middleware(['signed', 'throttle:30,1'])->whereIn('type', ['ticket', 'response'])->whereNumber('id')->name('check.attachments.download');
 
 Route::middleware(['auth'])->group(function () {
-    Route::get('leave-requests/{leaveRequest}/attachment', LeaveRequestAttachmentController::class)
-        ->name('leave-requests.attachment');
-
     Route::post('social/sync/{platform}', [SocialSyncController::class, 'sync'])->name('social.sync');
     Route::get('social/sync-status', [SocialSyncController::class, 'status'])->name('social.sync-status');
     Route::get('dashboard', function (Request $request) {
@@ -172,10 +166,22 @@ Route::middleware(['auth'])->group(function () {
         Route::delete('duty-schedules/{date}', [DutyScheduleController::class, 'destroy'])
             ->where('date', '\d{4}-\d{2}-\d{2}')
             ->name('duty-schedules.destroy');
-        Route::patch('leave-requests/{leaveRequest}/approve', [DutyScheduleController::class, 'approve'])
-            ->name('leave-requests.approve');
-        Route::patch('leave-requests/{leaveRequest}/reject', [DutyScheduleController::class, 'reject'])
-            ->name('leave-requests.reject');
+        Route::get('duty-schedules/attendance-matrix', [DutyScheduleController::class, 'attendanceMatrix'])
+            ->name('duty-schedules.attendance-matrix');
+        Route::get('duty-schedules/attendance-matrix/{user}', [DutyScheduleController::class, 'attendanceUserDetail'])
+            ->name('duty-schedules.attendance-user-detail');
+        Route::post('duty-schedules/off-days', [DutyScheduleController::class, 'storeOffDay'])
+            ->name('duty-schedules.off-days.store');
+        Route::delete('duty-schedules/off-days/{offDay}', [DutyScheduleController::class, 'destroyOffDay'])
+            ->name('duty-schedules.off-days.destroy');
+        Route::post('duty-schedules/set-on-duty', [DutyScheduleController::class, 'setOnDuty'])
+            ->name('duty-schedules.set-on-duty');
+        Route::get('duty-schedules/login-logs', [DutyScheduleController::class, 'loginLogs'])
+            ->name('duty-schedules.login-logs.index');
+        Route::get('duty-schedules/login-logs/export/excel', [DutyScheduleController::class, 'exportLoginLogsExcel'])
+            ->name('duty-schedules.login-logs.excel');
+        Route::get('duty-schedules/login-logs/export/pdf', [DutyScheduleController::class, 'exportLoginLogsPdf'])
+            ->name('duty-schedules.login-logs.pdf');
         Route::post('holidays', [DutyScheduleController::class, 'storeHoliday'])->name('holidays.store');
         Route::get('holidays/template', [DutyScheduleController::class, 'downloadHolidayTemplate'])->name('holidays.template');
         Route::post('holidays/import/preview', [DutyScheduleController::class, 'previewHolidayImport'])->name('holidays.import.preview');
@@ -215,23 +221,11 @@ Route::middleware(['auth'])->group(function () {
         Route::post('incoming-reports/{ticket}/claim', [TicketAssignmentController::class, 'claim'])
             ->name('incoming-reports.claim');
 
-        // Jadwal piket pribadi dan pengajuan cuti/izin operator.
+        // Jadwal piket pribadi operator (On Duty / Off Duty).
         Route::get('duty-schedule', [MyDutyScheduleController::class, 'index'])
             ->name('duty-schedule.index');
         Route::get('duty-calendar', MyDutyCalendarController::class)
             ->name('duty-calendar.index');
-        // Riwayat pengajuan kini menyatu di "Jadwal Saya". URL lama tetap
-        // diarahkan ke sana supaya tautan notifikasi/bookmark tidak 404.
-        Route::get('leave-requests', fn () => redirect('/dashboard/operator/duty-schedule#riwayat-pengajuan'))
-            ->name('leave-requests.index');
-        Route::get('leave-history', [MyLeaveHistoryController::class, 'index'])
-            ->name('leave-history.index');
-        Route::get('leave-history/{leaveRequest}', [MyLeaveHistoryController::class, 'show'])
-            ->name('leave-history.show');
-        Route::post('leave-requests', [LeaveRequestController::class, 'store'])
-            ->name('leave-requests.store');
-        Route::delete('leave-requests/{leaveRequest}', [LeaveRequestController::class, 'cancel'])
-            ->name('leave-requests.cancel');
         Route::patch('incoming-reports/{ticketNumber}/pengawasan', [TicketPengawasanController::class, 'update'])->name('incoming-reports.pengawasan')->where('ticketNumber', '.*');
         Route::patch('incoming-reports/{ticketNumber}/tandai', [TicketFlagController::class, 'update'])->middleware('throttle:60,1')->name('incoming-reports.tandai')->where('ticketNumber', '.*');
         Route::patch('completed-reports/{ticketNumber}/tandai', [TicketFlagController::class, 'update'])->middleware('throttle:60,1')->name('completed-reports.tandai')->where('ticketNumber', '.*');

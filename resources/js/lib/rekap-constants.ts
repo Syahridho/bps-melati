@@ -10,6 +10,7 @@ export const REKAP_COLUMNS: RekapTableColumn[] = [
     { key: 'aspirasi', label: 'Aspirasi' },
     { key: 'permintaan_informasi', label: 'Permintaan Informasi' },
     { key: 'jumlah', label: 'Jumlah' },
+    { key: 'kedaluwarsa', label: 'Kedaluwarsa' },
 ];
 
 /** Urutan kolom untuk tabel matriks periode (semesteran/tahunan). */

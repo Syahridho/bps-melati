@@ -37,6 +37,7 @@ class MyReportsController extends Controller
         'respon_substantif',
         'berkadar_pengawasan',
         'ditandai',
+        'kedaluwarsa',
     ];
 
     /**
@@ -110,7 +111,8 @@ class MyReportsController extends Controller
                     SUM(CASE WHEN status = 'respon_awal' THEN 1 ELSE 0 END) as respon_awal,
                     SUM(CASE WHEN status = 'respon_substantif' THEN 1 ELSE 0 END) as respon_substantif,
                     SUM(CASE WHEN is_pengawasan = 1 THEN 1 ELSE 0 END) as berkadar_pengawasan,
-                    SUM(CASE WHEN is_flagged = 1 THEN 1 ELSE 0 END) as ditandai
+                    SUM(CASE WHEN is_flagged = 1 THEN 1 ELSE 0 END) as ditandai,
+                    SUM(CASE WHEN is_expired = 1 THEN 1 ELSE 0 END) as kedaluwarsa
                 ")
                 ->first();
 
@@ -125,6 +127,7 @@ class MyReportsController extends Controller
                 'respon_substantif' => (int) ($countsData->respon_substantif ?? 0),
                 'berkadar_pengawasan' => (int) ($countsData->berkadar_pengawasan ?? 0),
                 'ditandai' => (int) ($countsData->ditandai ?? 0),
+                'kedaluwarsa' => (int) ($countsData->kedaluwarsa ?? 0),
             ];
         };
 

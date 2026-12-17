@@ -3,9 +3,11 @@
 use App\Actions\AutoCloseTickets;
 use App\Actions\ReplyFromReporter;
 use App\Actions\ReplyToTicket;
+use App\Enums\DutyStatus;
 use App\Models\AuditFlag;
 use App\Models\AuditLog;
 use App\Models\Channel;
+use App\Models\DutySchedule;
 use App\Models\Setting;
 use App\Models\Ticket;
 use App\Models\User;
@@ -19,6 +21,13 @@ uses(RefreshDatabase::class);
 
 test('badge: auto assign via round robin creates ticket', function () {
     $operator = User::factory()->create(['role' => 'operator']);
+    DutySchedule::withoutLockGuard(function () use ($operator): void {
+        DutySchedule::create([
+            'date' => now()->timezone('Asia/Jakarta')->toDateString(),
+            'user_id' => $operator->id,
+            'status' => DutyStatus::Active,
+        ]);
+    });
     $channel = Channel::firstOrCreate(['slug' => 'website'], ['name' => 'Website', 'is_active' => true, 'sort_order' => 1]);
     Setting::set(AssignmentModeService::SETTING_KEY, 'round_robin');
 

@@ -75,6 +75,8 @@ final class SessionTerminator
 
         SessionTerminated::dispatch($user->id, $reason, $actor?->id);
 
+        AuthLogger::markSessionEnded($user, $sessionId, $reason);
+
         AuthLogger::record(
             self::auditEventFor($reason),
             $request,
@@ -82,6 +84,7 @@ final class SessionTerminator
             null,
             'web',
             ['reason' => $reason, 'forced_by' => $actor?->id],
+            sessionId: $sessionId,
         );
 
         Log::info('Sesi pengguna diakhiri.', [

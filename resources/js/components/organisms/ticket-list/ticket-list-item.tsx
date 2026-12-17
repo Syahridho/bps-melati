@@ -1,3 +1,4 @@
+import { TicketSlaBadge } from '@/components/atoms/ticket-sla-badge';
 import { TicketFlagButton } from '@/components/molecules/ticket-flag-button';
 import { TicketClaimButton } from '@/components/organisms/incoming-reports/ticket-claim-button';
 import type { TicketListEntry } from '@/components/organisms/ticket-list/types';
@@ -65,6 +66,16 @@ export const TicketListItem = memo(function TicketListItem({ ticket, isPopoverOp
                                 {statusLabel(ticket.status)}
                             </Badge>
                         ) : null}
+                        <TicketSlaBadge
+                            isExpired={ticket.is_expired}
+                            hasEverExpired={ticket.has_ever_expired}
+                            slaWaitingFor={ticket.sla_waiting_for}
+                            slaWaitingLabel={ticket.sla_waiting_label}
+                            slaRemainingLabel={ticket.sla_remaining_label}
+                            slaDeadlineAt={ticket.sla_deadline_at}
+                            status={ticket.status}
+                            className="text-[10px]"
+                        />
                         <span className="text-muted-foreground text-[10px]">
                             {(ticket.channel === 'Instagram' || ticket.channel === 'Facebook') && ticket.channel_type === 'dm'
                                 ? `${ticket.channel} · DM`

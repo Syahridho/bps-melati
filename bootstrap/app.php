@@ -4,6 +4,7 @@ use App\Http\Middleware\EnsureApiKeyIsValid;
 use App\Http\Middleware\EnsureSingleSession;
 use App\Http\Middleware\EnsureUserHasRole;
 use App\Http\Middleware\HandleInertiaRequests;
+use App\Http\Middleware\RecordUserAttendance;
 use App\Http\Middleware\SecurityHeaders;
 use App\Support\ClientIpResolver;
 use Illuminate\Foundation\Application;
@@ -53,6 +54,8 @@ return Application::configure(basePath: dirname(__DIR__))
             // Kebijakan satu sesi aktif per akun. Berjalan setelah StartSession,
             // sehingga $request->user() sudah ter-resolve dari session cookie.
             EnsureSingleSession::class,
+            // Catat kehadiran otomatis dari kunjungan halaman pertama user terautentikasi.
+            RecordUserAttendance::class,
         ]);
 
         $middleware->api(append: [
