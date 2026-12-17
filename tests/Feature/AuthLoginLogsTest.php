@@ -386,3 +386,73 @@ test('akses non-admin ke endpoint log login dan export ditolak di backend', func
     $guestStatus = $this->getJson(route('dashboard.admin.duty-schedules.login-logs.index'))->getStatusCode();
     expect($guestStatus)->toBeIn([401, 403]);
 });
+
+test('pratinjau PDF memuat semua baris lintas halaman sesuai filter tanpa auto-print, dan login/logout Administrator terisi Role serta Waktu Logout', function () {
+    // 1. Login & logout Administrator via HTTP -> role & waktu logout terisi.
+    Carbon::setTestNow(Carbon::parse('2026-12-17 09:00:00', 'Asia/Jakarta'));
+    $this->post('/login', [
+        'email' => 'admin@bps.go.id',
+        'password' => 'Rahasia123!',
+    ])->assertRedirect();
+
+    Carbon::setTestNow(Carbon::parse('2026-12-17 09:45:00', 'Asia/Jakarta'));
+    $this->actingAs($this->admin)->post('/logout')->assertRedirect();
+
+    $adminRes = $this->actingAs($this->admin)
+        ->getJson(route('dashboard.admin.duty-schedules.login-logs.index', [
+            'log_month' => '2026-12',
+            'user_id' => $this->admin->id,
+        ]))
+        ->assertOk();
+
+    expect($adminRes->json('data.0.role_label'))->toBe('Administrator')
+        ->and($adminRes->json('data.0.logout_state'))->toBe('logged_out')
+        ->and($adminRes->json('data.0.logout_display'))->toContain('09.45 WIB');
+
+    // 2. Buat 19 log tambahan (total 20 di Desember 2026, melebihi 1 halaman per_page=15).
+    for ($i = 1; $i <= 19; $i++) {
+        $at = Carbon::parse('2026-12-10 08:00:00', 'Asia/Jakarta')->addMinutes($i);
+        $entry = AuthLog::create([
+            'user_id' => $this->operator->id,
+            'role' => 'operator',
+            'event' => AuthLogger::LOGIN_SUCCESS,
+            'session_id_hash' => AuthLogger::hashSessionId("sess-pdf-{$i}"),
+            'logged_in_at' => $at,
+            'logged_out_at' => $at->copy()->addMinutes(30),
+            'logout_reason' => 'logout',
+            'ip_address' => "10.0.0.{$i}",
+        ]);
+        $entry->forceFill(['created_at' => $at])->saveQuietly();
+    }
+
+    // Tabel halaman 1 hanya memuat 15 baris (total 20, 2 halaman).
+    $paged = $this->actingAs($this->admin)
+        ->getJson(route('dashboard.admin.duty-schedules.login-logs.index', ['log_month' => '2026-12', 'per_page' => 15]))
+        ->assertOk();
+    expect($paged->json('meta.total'))->toBe(20)
+        ->and($paged->json('meta.last_page'))->toBe(2)
+        ->and($paged->json('data'))->toHaveCount(15);
+
+    // Pratinjau PDF memuat SEMUA 20 baris (bukan hanya 15 baris halaman aktif),
+    // tanpa auto-print script dan tanpa tombol print-bar di dalam iframe.
+    $this->actingAs($this->admin)
+        ->get(route('dashboard.admin.duty-schedules.login-logs.pdf', ['log_month' => '2026-12']))
+        ->assertOk()
+        ->assertSee('LAPORAN LOG LOGIN PENGGUNA APLIKASI MELATI')
+        ->assertSee('Total data: 20 baris.')
+        ->assertSee('Administrator')
+        ->assertSee('09.45 WIB')
+        ->assertDontSee('window.print()');
+
+    // Pratinjau PDF dengan filter user_id=operator hanya memuat 19 baris milik operator.
+    $this->actingAs($this->admin)
+        ->get(route('dashboard.admin.duty-schedules.login-logs.pdf', [
+            'log_month' => '2026-12',
+            'user_id' => $this->operator->id,
+        ]))
+        ->assertOk()
+        ->assertSee('Total data: 19 baris.')
+        ->assertDontSee('Admin Utama');
+
+    Carbon::setTestNow();
+});

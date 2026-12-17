@@ -132,7 +132,7 @@ final class AuthLogger
             'role' => $user?->role?->value,
             'event' => $event,
             'session_id_hash' => self::hashSessionId($resolvedSessionId),
-            'logged_in_at' => $event === self::LOGIN_SUCCESS ? now() : null,
+            'logged_in_at' => $event === self::LOGIN_SUCCESS ? now()->toDateTimeString() : null,
             'email_hash' => $attemptedEmail !== null ? self::hashEmail($attemptedEmail) : null,
             'email_masked' => $attemptedEmail !== null ? self::maskEmail($attemptedEmail) : null,
             'ip_address' => ClientIpResolver::resolve($request),

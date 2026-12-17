@@ -14,6 +14,7 @@ export type FilterTab =
     | 'respon_substantif'
     | 'berkadar_pengawasan'
     | 'ditandai'
+    | 'kedaluwarsa'
     | 'selesai';
 export type ResponseType = 'respon_awal' | 'respon_substantif';
 
@@ -247,6 +248,7 @@ export interface InputDataPageProps extends SharedData {
         respon_substantif?: number;
         berkadar_pengawasan?: number;
         ditandai?: number;
+        kedaluwarsa?: number;
         selesai?: number;
     };
     flash: {

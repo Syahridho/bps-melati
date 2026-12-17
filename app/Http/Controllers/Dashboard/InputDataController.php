@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Dashboard;
 
+use App\Actions\AutoCloseTickets;
 use App\Enums\UserRole;
 use App\Http\Controllers\Concerns\RendersRolePage;
 use App\Http\Controllers\Controller;
@@ -47,7 +48,7 @@ class InputDataController extends Controller
         $filter = new LaporanFilter($request, 'semua', 10);
 
         // Whitelist filter
-        $allowedFilters = ['semua', 'pengaduan', 'aspirasi', 'permintaan', 'permintaan_informasi', 'respon_awal', 'respon_substantif', 'berkadar_pengawasan', 'ditandai', 'selesai'];
+        $allowedFilters = ['semua', 'pengaduan', 'aspirasi', 'permintaan', 'permintaan_informasi', 'respon_awal', 'respon_substantif', 'berkadar_pengawasan', 'ditandai', 'kedaluwarsa', 'selesai'];
         if (! in_array($filter->tab, $allowedFilters, true)) {
             $filter->tab = 'semua';
         }
@@ -87,6 +88,11 @@ class InputDataController extends Controller
                 'flagged_at',
                 'flagged_by',
                 'flag_note',
+                'closed_reason',
+                'is_expired',
+                'expired_at',
+                'sla_waiting_for',
+                'sla_deadline_at',
                 'created_at',
             ])
             ->where('source_app', 'admin')
@@ -126,7 +132,7 @@ class InputDataController extends Controller
                 'source_app' => $ticket->source_app,
                 'channel' => $ticket->channel?->name ?? '-',
                 'created_at' => $ticket->created_at->toIso8601String(),
-            ], $this->profanityTicketProps($ticket)));
+            ], AutoCloseTickets::slaPayload($ticket), $this->profanityTicketProps($ticket)));
 
         // Cache counts 20 detik untuk user/role yang relevan. Memakai LaporanCache
         // agar versinya ikut berputar saat TicketCacheInvalidator dijalankan
@@ -161,7 +167,8 @@ class InputDataController extends Controller
                     SUM(CASE WHEN status = 'respon_awal' THEN 1 ELSE 0 END) as respon_awal,
                     SUM(CASE WHEN status = 'respon_substantif' THEN 1 ELSE 0 END) as respon_substantif,
                     SUM(CASE WHEN is_pengawasan = 1 THEN 1 ELSE 0 END) as berkadar_pengawasan,
-                    SUM(CASE WHEN is_flagged = 1 THEN 1 ELSE 0 END) as ditandai
+                    SUM(CASE WHEN is_flagged = 1 THEN 1 ELSE 0 END) as ditandai,
+                    SUM(CASE WHEN is_expired = 1 THEN 1 ELSE 0 END) as kedaluwarsa
                 ")
                 ->first();
 
@@ -191,6 +198,7 @@ class InputDataController extends Controller
                 'respon_substantif' => (int) ($countsData->respon_substantif ?? 0),
                 'berkadar_pengawasan' => (int) ($countsData->berkadar_pengawasan ?? 0),
                 'ditandai' => (int) ($countsData->ditandai ?? 0),
+                'kedaluwarsa' => (int) ($countsData->kedaluwarsa ?? 0),
                 'selesai' => $selesaiCount,
             ];
         });

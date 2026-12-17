@@ -1,4 +1,5 @@
 import { MonthPicker, formatMonthLabel } from '@/components/molecules/month-picker';
+import { RekapPrintActions } from '@/components/organisms/recap/recap-print-actions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -6,9 +7,12 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { generateExportFilename } from '@/lib/export-filename';
 import { type AuthLoginLogRow, type AuthLoginLogUserOption } from '@/types/duty-schedule';
-import { ChevronLeft, ChevronRight, FileSpreadsheet, FileText, RotateCcw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+
+const LOGIN_LOGS_PRINT_FRAME_ID = 'login-logs-print-frame';
 
 interface LoginLogsTabProps {
     users: AuthLoginLogUserOption[];
@@ -31,6 +35,7 @@ export default function LoginLogsTab({ users, initialMonth, currentMonth }: Logi
     const [userId, setUserId] = useState<string>('all');
     const [status, setStatus] = useState<string>('all');
     const [page, setPage] = useState<number>(1);
+    const [exportOpen, setExportOpen] = useState<boolean>(false);
     const [loading, setLoading] = useState<boolean>(true);
     const [error, setError] = useState<string | null>(null);
     const [rows, setRows] = useState<AuthLoginLogRow[]>([]);
@@ -124,6 +129,36 @@ export default function LoginLogsTab({ users, initialMonth, currentMonth }: Logi
         syncUrlMonth(currentMonth);
     };
 
+    const handlePrint = useCallback(() => {
+        const frame = document.getElementById(LOGIN_LOGS_PRINT_FRAME_ID) as HTMLIFrameElement | null;
+        if (!frame || !frame.contentWindow || !frame.contentDocument) {
+            return;
+        }
+
+        const filename = generateExportFilename('Log-Login', logMonth);
+        const iframeWin = frame.contentWindow;
+        const iframeDoc = frame.contentDocument;
+
+        const originalParentTitle = document.title;
+        const originalIframeTitle = iframeDoc.title;
+
+        document.title = filename;
+        iframeDoc.title = filename;
+
+        const restore = () => {
+            document.title = originalParentTitle;
+            if (iframeDoc) {
+                iframeDoc.title = originalIframeTitle;
+            }
+            iframeWin.removeEventListener('afterprint', restore);
+        };
+
+        iframeWin.addEventListener('afterprint', restore);
+        setTimeout(restore, 3000);
+
+        iframeWin.print();
+    }, [logMonth]);
+
     const hasActiveFilters = logMonth !== currentMonth || userId !== 'all' || status !== 'all';
     const exportQuery = buildFilterParams(false).toString();
     const excelUrl = `${route('dashboard.admin.duty-schedules.login-logs.excel')}?${exportQuery}`;
@@ -139,16 +174,18 @@ export default function LoginLogsTab({ users, initialMonth, currentMonth }: Logi
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                    <Button variant="outline" size="sm" className="h-9 sm:h-8" asChild>
-                        <a href={excelUrl}>
-                            <FileSpreadsheet className="mr-1.5 size-3.5" /> Export Excel
-                        </a>
-                    </Button>
-                    <Button variant="outline" size="sm" className="h-9 sm:h-8" asChild>
-                        <a href={pdfUrl} target="_blank" rel="noopener noreferrer">
-                            <FileText className="mr-1.5 size-3.5" /> Export PDF
-                        </a>
-                    </Button>
+                    <RekapPrintActions
+                        excelUrl={excelUrl}
+                        printUrl={pdfUrl}
+                        exportOpen={exportOpen}
+                        onExportOpenChange={setExportOpen}
+                        onPrint={handlePrint}
+                        dialogTitle={`Export PDF — Log Login ${monthLabel}`}
+                        frameTitle={`Pratinjau log login ${monthLabel}`}
+                        frameId={LOGIN_LOGS_PRINT_FRAME_ID}
+                        dialogContentClassName="max-w-[calc(100vw-1.5rem)] lg:max-w-6xl"
+                        dialogDescription="Pratinjau di bawah adalah dokumen berorientasi landscape lengkap dengan kop surat sesuai filter aktif. Gunakan tombol Cetak / Simpan PDF lalu pilih “Save as PDF” pada dialog printer."
+                    />
                 </div>
             </CardHeader>
 

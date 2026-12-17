@@ -232,3 +232,69 @@ test('Laporan Selesai: menampilkan tiket yang pernah kedaluwarsa di ticket_sla_b
         ->get(route('dashboard.operator.completed-reports.index', ['filter' => 'kedaluwarsa']))
         ->assertForbidden();
 });
+
+test('Input Data: filter kedaluwarsa bekerja untuk semua role (admin, operator, operator_tim) sesuai cakupan visibilitasnya', function () {
+    LaporanCache::invalidate('input-data');
+
+    // Tiket Input Data kedaluwarsa buatan admin
+    $adminExpired = makeFilterTestTicket([
+        'ticket_number' => 'I-1400/122026/ID01',
+        'source_app' => 'admin',
+        'created_by' => $this->admin->id,
+        'assigned_to' => $this->admin->id,
+        'is_expired' => true,
+        'expired_at' => now()->subHour(),
+    ]);
+
+    // Tiket Input Data kedaluwarsa buatan operator_tim
+    $timExpired = makeFilterTestTicket([
+        'ticket_number' => 'I-1400/122026/ID02',
+        'source_app' => 'admin',
+        'created_by' => $this->operatorTim->id,
+        'assigned_to' => $this->operatorTim->id,
+        'is_expired' => true,
+        'expired_at' => now()->subMinutes(30),
+    ]);
+
+    // Tiket Input Data normal (tidak kedaluwarsa)
+    makeFilterTestTicket([
+        'ticket_number' => 'I-1400/122026/ID03',
+        'source_app' => 'admin',
+        'created_by' => $this->operatorTim->id,
+        'assigned_to' => $this->operatorTim->id,
+        'is_expired' => false,
+    ]);
+
+    // 1. Admin melihat kedua tiket kedaluwarsa Input Data (total 2) + payload is_expired = true.
+    $this->actingAs($this->admin)
+        ->get(route('dashboard.admin.input-data.index', ['filter' => 'kedaluwarsa']))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('filters.filter', 'kedaluwarsa')
+            ->where('counts.kedaluwarsa', 2)
+            ->where('tickets.total', 2)
+            ->where('tickets.data.0.is_expired', true)
+        );
+
+    // 2. Operator melihat kedua tiket kedaluwarsa Input Data (total 2).
+    $this->actingAs($this->operatorA)
+        ->get(route('dashboard.operator.input-data.index', ['filter' => 'kedaluwarsa']))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('filters.filter', 'kedaluwarsa')
+            ->where('counts.kedaluwarsa', 2)
+            ->where('tickets.total', 2)
+        );
+
+    // 3. Operator Tim hanya melihat tiket kedaluwarsa miliknya sendiri (isolasi visibleTo -> total 1).
+    $this->actingAs($this->operatorTim)
+        ->get(route('dashboard.operator.input-data.index', ['filter' => 'kedaluwarsa']))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('filters.filter', 'kedaluwarsa')
+            ->where('counts.kedaluwarsa', 1)
+            ->where('tickets.total', 1)
+            ->where('tickets.data.0.id', $timExpired->id)
+            ->where('tickets.data.0.id', fn ($id) => $id !== $adminExpired->id)
+        );
+});

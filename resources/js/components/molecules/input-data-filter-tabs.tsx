@@ -14,6 +14,7 @@ interface InputDataFilterTabsProps {
         respon_substantif?: number;
         berkadar_pengawasan?: number;
         ditandai?: number;
+        kedaluwarsa?: number;
         selesai?: number;
     };
     onFilterChange: (tab: FilterTab) => void;
@@ -31,6 +32,7 @@ export function InputDataFilterTabs({ currentFilter, counts, onFilterChange }: I
         { key: 'respon_substantif', label: 'Respon Substantif', count: counts.respon_substantif ?? 0 },
         { key: 'berkadar_pengawasan', label: 'Berkadar Pengawasan', count: counts.berkadar_pengawasan ?? 0 },
         { key: 'ditandai', label: 'Ditandai', count: counts.ditandai ?? 0 },
+        { key: 'kedaluwarsa', label: 'Kedaluwarsa', count: counts.kedaluwarsa ?? 0 },
         ...(isOperatorTim ? [{ key: 'selesai' as FilterTab, label: 'Selesai', count: counts.selesai ?? 0 }] : []),
     ];
 
@@ -60,7 +62,9 @@ export function InputDataFilterTabs({ currentFilter, counts, onFilterChange }: I
                                     'inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[10px] leading-none font-semibold whitespace-nowrap tabular-nums transition-colors',
                                     currentFilter === tab.key
                                         ? 'bg-primary-foreground/20 text-primary-foreground'
-                                        : 'bg-muted text-muted-foreground group-hover:text-foreground dark:bg-muted/80',
+                                        : tab.key === 'kedaluwarsa' && (tab.count ?? 0) > 0
+                                          ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'
+                                          : 'bg-muted text-muted-foreground group-hover:text-foreground dark:bg-muted/80',
                                 )}
                             >
                                 {countInfo.formatted}

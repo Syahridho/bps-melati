@@ -27,29 +27,12 @@
         .status-ok { color: #065f46; font-weight: bold; }
         .status-fail { color: #991b1b; font-weight: bold; }
         .status-late { color: #92400e; font-weight: bold; }
-        .print-bar {
-            margin-bottom: 10px;
-            display: flex;
-            justify-content: flex-end;
-            gap: 8px;
-        }
-        .print-bar button {
-            padding: 6px 14px;
-            font-size: 9pt;
-            border: 1px solid #1e3a5f;
-            background: #1e3a5f;
-            color: #ffffff;
-            border-radius: 4px;
-            cursor: pointer;
-        }
-        @media print {
-            .print-bar { display: none !important; }
+        @media screen {
+            body {
+                padding-bottom: 32px;
+            }
         }
     </style>
-
-    <div class="print-bar">
-        <button type="button" onclick="window.print()">Cetak / Simpan PDF</button>
-    </div>
 
     @include('recap.partials.letterhead', ['judulDokumen' => $judulDokumen, 'subjudulDokumen' => $subjudulDokumen])
 
@@ -110,12 +93,4 @@
     <p class="keterangan">
         Dicetak pada {{ $printedAt }} · Zona waktu: Asia/Jakarta (WIB) · Total data: {{ count($rows) }} baris.
     </p>
-
-    <script>
-        if (!window.matchMedia || !window.matchMedia('print').matches) {
-            window.addEventListener('load', function () {
-                setTimeout(function () { window.print(); }, 250);
-            });
-        }
-    </script>
 @endcomponent
