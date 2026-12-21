@@ -1,0 +1,1 @@
+const e=[{key:"pengaduan",label:"Pengaduan",color:"#ef4444"},{key:"aspirasi",label:"Aspirasi",color:"#eab308"},{key:"permintaan_informasi",label:"Permintaan Informasi",color:"#6366f1"}];Object.fromEntries(e.map(a=>[a.key,a.color]));Object.fromEntries(e.map(a=>[a.key,a.label]));export{e as C};
